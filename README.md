@@ -6,8 +6,8 @@
 
 不想碰命令行？用桌面版：
 
-1. 下载仓库根目录的 `论文AI味检测器.exe`（或到 [Releases](../../releases) 页面下载）
-2. **双击** `论文AI味检测器.exe` 打开软件
+1. 到 [Releases 页面](../../releases/latest) 下载 `paper-ai-detector.exe`（或下载仓库根目录的 `论文AI味检测器.exe`）
+2. **双击**下载到的 exe 打开软件
 3. 粘贴论文文本，或点「打开论文」选择 .txt/.md 文件
 4. 点「开始检测」，彩色高亮的结果立刻显示
 5. 需要的话点「导出报告」保存 Markdown 或 HTML
