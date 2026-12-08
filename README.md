@@ -17,6 +17,8 @@
 
 无需安装依赖，需要 Python 3.6+。
 
+> **第一次用命令行工具？** 请看 [详细使用指南](USAGE.md)，从怎么打开终端开始，手把手讲清楚。
+
 ```bash
 git clone https://github.com/hu08171314-byte/paper-ai-detector.git
 cd paper-ai-detector
