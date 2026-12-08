@@ -12,9 +12,10 @@ from tkinter import ttk, filedialog, messagebox
 
 from analyzer import analyze
 from reporter import markdown_report, html_report
+from word_export import export_annotated, export_revised
 
 APP_TITLE = "论文 AI 味检测器"
-VERSION = "1.1 桌面版"
+VERSION = "1.2 桌面版 · 批注修改"
 
 # 配色
 BG = "#f5f6f8"
@@ -92,6 +93,22 @@ class App:
         self.btn_demo.pack(side="left", padx=(0, 8))
         self.btn_clear = tk.Button(toolbar, text="🗑 清空", command=self.clear, **btn_style)
         self.btn_clear.pack(side="left", padx=(0, 8))
+        self.btn_annotated = tk.Button(
+            toolbar,
+            text="📌 批注审阅稿",
+            command=self.export_annotated_word,
+            state="disabled",
+            **btn_style,
+        )
+        self.btn_annotated.pack(side="left", padx=(0, 8))
+        self.btn_revised = tk.Button(
+            toolbar,
+            text="📝 自动修改稿",
+            command=self.export_revised_word,
+            state="disabled",
+            **btn_style,
+        )
+        self.btn_revised.pack(side="left", padx=(0, 8))
 
         self.btn_run = tk.Button(
             toolbar,
@@ -277,6 +294,8 @@ class App:
         self.score_var.set("评分：--   点击「开始检测」查看结果")
         self.stat_var.set("")
         self.btn_export.config(state="disabled")
+        self.btn_annotated.config(state="disabled")
+        self.btn_revised.config(state="disabled")
         self.findings = []
         self.stats = None
         self.status_var.set("已清空")
@@ -367,6 +386,8 @@ class App:
             )
 
         self.btn_export.config(state="normal")
+        self.btn_annotated.config(state="normal")
+        self.btn_revised.config(state="normal")
         self.btn_run.config(state="normal", text="🔍 开始检测")
         self.status_var.set("检测完成：共 {0} 处问题，评分 {1}".format(stats["total"], score))
 
@@ -390,6 +411,59 @@ class App:
                 fh.write(content)
             self.status_var.set("报告已保存：{0}".format(path))
             messagebox.showinfo("完成", "报告已保存：\n{0}".format(path))
+        except Exception as e:
+            messagebox.showerror("保存失败", str(e))
+
+    def export_annotated_word(self):
+        if not self.stats:
+            return
+        path = filedialog.asksaveasfilename(
+            title="保存批注审阅稿（原文 + 批注）",
+            defaultextension=".docx",
+            filetypes=[("Word 文档", "*.docx")],
+            initialfile="AI味检测_批注审阅稿.docx",
+        )
+        if not path:
+            return
+        try:
+            export_annotated(
+                self.source_text, self.findings, self.stats, path, self.source_name
+            )
+            self.status_var.set("批注审阅稿已保存：{0}".format(path))
+            messagebox.showinfo(
+                "完成",
+                "批注审阅稿已保存：\n{0}\n\n原文保持不变，每处问题都挂了 Word 批注，"
+                "写明原因和修改方案。在 Word 中逐条查看、决定是否采纳。".format(path),
+            )
+        except Exception as e:
+            messagebox.showerror("保存失败", str(e))
+
+    def export_revised_word(self):
+        if not self.stats:
+            return
+        path = filedialog.asksaveasfilename(
+            title="保存自动修改稿",
+            defaultextension=".docx",
+            filetypes=[("Word 文档", "*.docx")],
+            initialfile="AI味检测_自动修改稿.docx",
+        )
+        if not path:
+            return
+        try:
+            out, revised, changes = export_revised(
+                self.source_text, self.findings, self.stats, path, self.source_name
+            )
+            self.status_var.set(
+                "自动修改稿已保存：{0}（应用 {1} 处安全修改）".format(path, len(changes))
+            )
+            messagebox.showinfo(
+                "完成",
+                "自动修改稿已保存：\n{0}\n\n已自动应用 {1} 处安全修改（去套话、去冗余、"
+                "去绝对化用词），改动处有批注说明。\n"
+                "数字、引用、结论、因果方向均未改动；其余问题请查看批注审阅稿自行决定。".format(
+                    path, len(changes)
+                ),
+            )
         except Exception as e:
             messagebox.showerror("保存失败", str(e))
 
