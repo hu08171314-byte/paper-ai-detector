@@ -13,9 +13,10 @@ from tkinter import ttk, filedialog, messagebox
 from analyzer import analyze
 from reporter import markdown_report, html_report
 from word_export import export_annotated, export_revised
+from fixes import build_all_plans, apply_replacements
 
 APP_TITLE = "论文 AI 味检测器"
-VERSION = "1.2 桌面版 · 批注修改"
+VERSION = "1.3 桌面版 · 自动修改直显"
 
 # 配色
 BG = "#f5f6f8"
@@ -57,6 +58,7 @@ class App:
         self.stats = None
         self.source_text = ""
         self.source_name = "输入文本"
+        self.fixed_content = ""  # 自动修改后的纯文本，供复制/保存
 
         self._build_ui()
 
@@ -243,6 +245,54 @@ class App:
         self.tree.pack(side="left", fill="both", expand=True, padx=(8, 0), pady=8)
         vsb.pack(side="right", fill="y", pady=8)
 
+        # Tab 3：自动修改稿
+        tab_fixed = tk.Frame(self.notebook, bg=CARD)
+        self.notebook.add(tab_fixed, text="自动修改稿")
+        fix_tip = tk.Frame(tab_fixed, bg="#eaf7ee", highlightbackground="#cdebd4", highlightthickness=1)
+        fix_tip.pack(fill="x", padx=12, pady=(10, 6))
+        tk.Label(
+            fix_tip,
+            text="✓ 已自动应用安全修改（绿底为改动处）  ·  只动表达，不碰数字与结论",
+            font=("Microsoft YaHei UI", 9),
+            fg="#1a7f37",
+            bg="#eaf7ee",
+            anchor="w",
+        ).pack(side="left", padx=10, pady=7)
+        self.btn_copy_fixed = tk.Button(
+            fix_tip, text="📋 复制全文", command=self.copy_fixed,
+            state="disabled", **btn_style
+        )
+        self.btn_copy_fixed.pack(side="right", padx=(4, 8), pady=4)
+        self.btn_save_fixed = tk.Button(
+            fix_tip, text="💾 保存 .txt", command=self.save_fixed_txt,
+            state="disabled", **btn_style
+        )
+        self.btn_save_fixed.pack(side="right", padx=(4, 0), pady=4)
+
+        self.fixed_text = tk.Text(
+            tab_fixed,
+            font=("Microsoft YaHei UI", 11),
+            wrap="word",
+            relief="flat",
+            bg="#fbfbfc",
+            fg=TEXT,
+            padx=12,
+            pady=10,
+            spacing1=2,
+            spacing3=2,
+        )
+        self.fixed_text.pack(fill="both", expand=True, padx=12, pady=(0, 12))
+        self.fixed_text.insert(
+            "1.0",
+            "点击「开始检测」后，这里会显示自动修改后的完整文本。\n\n"
+            "改动处用绿色标出，可直接复制全文或另存为 .txt。\n"
+            "需要带批注的 Word 审阅稿，请用工具栏的「📌 批注审阅稿」。",
+        )
+        self.fixed_text.config(state="disabled")
+        self.fixed_text.tag_configure(
+            "changed", background="#d9f0d9", foreground="#1a7f37"
+        )
+
         # 底部状态栏
         self.status_var = tk.StringVar(value="就绪  ·  支持粘贴文本、打开 .txt/.md 文件")
         tk.Label(
@@ -293,6 +343,18 @@ class App:
             self.tree.delete(item)
         self.score_var.set("评分：--   点击「开始检测」查看结果")
         self.stat_var.set("")
+        self.fixed_content = ""
+        self.fixed_text.config(state="normal")
+        self.fixed_text.delete("1.0", "end")
+        self.fixed_text.insert(
+            "1.0",
+            "点击「开始检测」后，这里会显示自动修改后的完整文本。\n\n"
+            "改动处用绿色标出，可直接复制全文或另存为 .txt。\n"
+            "需要带批注的 Word 审阅稿，请用工具栏的「📌 批注审阅稿」。",
+        )
+        self.fixed_text.config(state="disabled")
+        self.btn_copy_fixed.config(state="disabled")
+        self.btn_save_fixed.config(state="disabled")
         self.btn_export.config(state="disabled")
         self.btn_annotated.config(state="disabled")
         self.btn_revised.config(state="disabled")
@@ -385,11 +447,36 @@ class App:
                 ),
             )
 
+        # 自动修改稿（直显）
+        plans = build_all_plans(text, findings)
+        revised, changes = apply_replacements(text, plans)
+        self.fixed_content = revised
+        self.fixed_text.config(state="normal")
+        self.fixed_text.delete("1.0", "end")
+        cursor = 0
+        # changes: (start, end, old, new, finding, new_start, new_end)
+        for ch in sorted(changes, key=lambda c: c[5]):
+            ns, ne = ch[5], ch[6]
+            if ns < cursor:
+                continue
+            self.fixed_text.insert("end", revised[cursor:ns])
+            if ne > ns:
+                self.fixed_text.insert("end", revised[ns:ne], "changed")
+            cursor = ne
+        self.fixed_text.insert("end", revised[cursor:])
+        self.fixed_text.config(state="disabled")
+        self.btn_copy_fixed.config(state="normal")
+        self.btn_save_fixed.config(state="normal")
+
         self.btn_export.config(state="normal")
         self.btn_annotated.config(state="normal")
         self.btn_revised.config(state="normal")
         self.btn_run.config(state="normal", text="🔍 开始检测")
-        self.status_var.set("检测完成：共 {0} 处问题，评分 {1}".format(stats["total"], score))
+        self.status_var.set(
+            "检测完成：共 {0} 处问题，评分 {1}  ·  已自动修改 {2} 处（见「自动修改稿」）".format(
+                stats["total"], score, len(changes)
+            )
+        )
 
     def export_report(self):
         if not self.stats:
@@ -464,6 +551,33 @@ class App:
                     path, len(changes)
                 ),
             )
+        except Exception as e:
+            messagebox.showerror("保存失败", str(e))
+
+    def copy_fixed(self):
+        if not self.fixed_content:
+            return
+        self.root.clipboard_clear()
+        self.root.clipboard_append(self.fixed_content)
+        self.root.update()
+        self.status_var.set("已将自动修改稿全文复制到剪贴板，可直接粘贴到论文中。")
+
+    def save_fixed_txt(self):
+        if not self.fixed_content:
+            return
+        path = filedialog.asksaveasfilename(
+            title="保存自动修改稿",
+            defaultextension=".txt",
+            filetypes=[("文本文件", "*.txt"), ("所有文件", "*.*")],
+            initialfile="AI味检测_自动修改稿.txt",
+        )
+        if not path:
+            return
+        try:
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(self.fixed_content)
+            self.status_var.set("自动修改稿已保存：{0}".format(path))
+            messagebox.showinfo("完成", "自动修改稿已保存：\n{0}".format(path))
         except Exception as e:
             messagebox.showerror("保存失败", str(e))
 
