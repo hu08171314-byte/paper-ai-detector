@@ -1,0 +1,410 @@
+# -*- coding: utf-8 -*-
+"""论文 AI 味检测器 — 桌面图形界面（tkinter）。
+
+双击运行（或 python gui.py），无需命令行知识。
+"""
+
+import os
+import sys
+import threading
+import tkinter as tk
+from tkinter import ttk, filedialog, messagebox
+
+from analyzer import analyze
+from reporter import markdown_report, html_report
+
+APP_TITLE = "论文 AI 味检测器"
+VERSION = "1.1 桌面版"
+
+# 配色
+BG = "#f5f6f8"
+CARD = "#ffffff"
+PRIMARY = "#2c6bed"
+PRIMARY_DARK = "#1f52be"
+TEXT = "#1f2329"
+MUTED = "#6b7280"
+HIGH_BG = "#ffd9d9"
+MED_BG = "#fff2c4"
+LOW_BG = "#d9f0f7"
+HIGH_FG = "#c0392b"
+MED_FG = "#9a6b00"
+LOW_FG = "#0e6b8a"
+
+DEMO_TEXT = """随着人工智能技术的不断发展，其在教育领域的应用日益广泛。众所周知，个性化学习具有重要意义。本文旨在探讨智能导学系统对学习效果的影响。
+
+首先，系统能够根据学生的答题情况进行个性化推荐；其次，它可以为学生提供即时反馈；最后，系统还能生成学习报告。研究发现，实验组成绩显著高于对照组，这说明智能导学系统发挥了重要作用。
+
+综上所述，随着技术的进一步成熟，智能导学系统必将在未来发挥更加重要的作用，为教育事业的发展做出重要贡献。"""
+
+
+def app_dir():
+    """返回程序所在目录（兼容 PyInstaller 打包后）。"""
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(sys.executable)
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+class App:
+    def __init__(self, root):
+        self.root = root
+        self.root.title(APP_TITLE)
+        self.root.geometry("1180x760")
+        self.root.minsize(900, 600)
+        self.root.configure(bg=BG)
+
+        self.findings = []
+        self.stats = None
+        self.source_text = ""
+        self.source_name = "输入文本"
+
+        self._build_ui()
+
+    # ---------- UI 构建 ----------
+    def _build_ui(self):
+        # 顶部标题栏
+        header = tk.Frame(self.root, bg=PRIMARY, height=64)
+        header.pack(fill="x", side="top")
+        header.pack_propagate(False)
+        tk.Label(
+            header,
+            text="  " + APP_TITLE,
+            font=("Microsoft YaHei UI", 16, "bold"),
+            fg="white",
+            bg=PRIMARY,
+        ).pack(side="left", pady=12)
+        tk.Label(
+            header,
+            text="粘贴论文段落，一键标出 AI 味表达  ·  " + VERSION + "   ",
+            font=("Microsoft YaHei UI", 10),
+            fg="#dbe7ff",
+            bg=PRIMARY,
+        ).pack(side="right", pady=12)
+
+        # 工具栏
+        toolbar = tk.Frame(self.root, bg=BG, height=52)
+        toolbar.pack(fill="x", side="top", padx=12, pady=(10, 4))
+        toolbar.pack_propagate(False)
+
+        btn_style = dict(font=("Microsoft YaHei UI", 10), relief="flat", padx=12, pady=6)
+        self.btn_open = tk.Button(toolbar, text="📂 打开论文", command=self.open_file, **btn_style)
+        self.btn_open.pack(side="left", padx=(0, 8))
+        self.btn_demo = tk.Button(toolbar, text="📝 填入示例", command=self.fill_demo, **btn_style)
+        self.btn_demo.pack(side="left", padx=(0, 8))
+        self.btn_clear = tk.Button(toolbar, text="🗑 清空", command=self.clear, **btn_style)
+        self.btn_clear.pack(side="left", padx=(0, 8))
+
+        self.btn_run = tk.Button(
+            toolbar,
+            text="🔍 开始检测",
+            command=self.run_detect,
+            font=("Microsoft YaHei UI", 11, "bold"),
+            bg=PRIMARY,
+            fg="white",
+            activebackground=PRIMARY_DARK,
+            activeforeground="white",
+            relief="flat",
+            padx=20,
+            pady=8,
+            cursor="hand2",
+        )
+        self.btn_run.pack(side="right")
+        self.btn_export = tk.Button(
+            toolbar,
+            text="💾 导出报告",
+            command=self.export_report,
+            state="disabled",
+            **btn_style,
+        )
+        self.btn_export.pack(side="right", padx=(0, 8))
+
+        # 主体左右分栏
+        body = tk.Frame(self.root, bg=BG)
+        body.pack(fill="both", expand=True, padx=12, pady=8)
+
+        left = tk.Frame(body, bg=CARD, highlightbackground="#e5e7eb", highlightthickness=1)
+        left.pack(side="left", fill="both", expand=True, padx=(0, 6))
+        right = tk.Frame(body, bg=CARD, highlightbackground="#e5e7eb", highlightthickness=1)
+        right.pack(side="right", fill="both", expand=True, padx=(6, 0))
+
+        # 左侧：输入
+        tk.Label(
+            left,
+            text="论文文本",
+            font=("Microsoft YaHei UI", 11, "bold"),
+            fg=TEXT,
+            bg=CARD,
+        ).pack(anchor="w", padx=14, pady=(12, 4))
+        self.input_text = tk.Text(
+            left,
+            font=("Microsoft YaHei UI", 11),
+            wrap="word",
+            relief="flat",
+            bg="#fbfbfc",
+            fg=TEXT,
+            padx=12,
+            pady=10,
+            undo=True,
+        )
+        self.input_text.pack(fill="both", expand=True, padx=12, pady=(0, 12))
+        self.input_text.insert("1.0", "在这里粘贴你的论文段落……\n\n可以是一段、一页或整篇论文的纯文本（.txt / .md）。\n\n点击右上角「开始检测」即可。")
+
+        # 右侧：结果
+        tk.Label(
+            right,
+            text="检测结果",
+            font=("Microsoft YaHei UI", 11, "bold"),
+            fg=TEXT,
+            bg=CARD,
+        ).pack(anchor="w", padx=14, pady=(12, 4))
+
+        # 评分卡片
+        self.score_card = tk.Frame(right, bg="#f0f4ff", highlightbackground="#dbe4ff", highlightthickness=1)
+        self.score_card.pack(fill="x", padx=12, pady=(0, 8))
+        self.score_var = tk.StringVar(value="评分：--   点击「开始检测」查看结果")
+        tk.Label(
+            self.score_card,
+            textvariable=self.score_var,
+            font=("Microsoft YaHei UI", 13, "bold"),
+            fg=PRIMARY,
+            bg="#f0f4ff",
+            anchor="w",
+            justify="left",
+        ).pack(fill="x", padx=12, pady=9)
+        self.stat_var = tk.StringVar(value="")
+        tk.Label(
+            self.score_card,
+            textvariable=self.stat_var,
+            font=("Microsoft YaHei UI", 9),
+            fg=MUTED,
+            bg="#f0f4ff",
+            anchor="w",
+            justify="left",
+        ).pack(fill="x", padx=12, pady=(0, 8))
+
+        # 结果笔记本：高亮文本 / 问题清单
+        self.notebook = ttk.Notebook(right)
+        self.notebook.pack(fill="both", expand=True, padx=12, pady=(0, 12))
+
+        # Tab 1：高亮文本
+        tab_text = tk.Frame(self.notebook, bg=CARD)
+        self.notebook.add(tab_text, text="高亮文本")
+        self.result_text = tk.Text(
+            tab_text,
+            font=("Microsoft YaHei UI", 11),
+            wrap="word",
+            relief="flat",
+            bg="#fbfbfc",
+            fg=TEXT,
+            padx=12,
+            pady=10,
+        )
+        self.result_text.pack(fill="both", expand=True)
+        self.result_text.insert("1.0", "检测结果会显示在这里。\n\n命中片段将按等级着色：\n  ● 红色 = 高危\n  ● 黄色 = 中危\n  ● 青色 = 低危\n\n点击「问题清单」可查看逐条修改建议。")
+        self.result_text.config(state="disabled")
+        self.result_text.tag_configure("high", background=HIGH_BG, foreground=HIGH_FG)
+        self.result_text.tag_configure("medium", background=MED_BG, foreground=MED_FG)
+        self.result_text.tag_configure("low", background=LOW_BG, foreground=LOW_FG)
+
+        # Tab 2：问题清单
+        tab_list = tk.Frame(self.notebook, bg=CARD)
+        self.notebook.add(tab_list, text="问题清单")
+        cols = ("no", "line", "level", "cat", "hit", "suggest")
+        self.tree = ttk.Treeview(tab_list, columns=cols, show="headings", height=8)
+        headers = {
+            "no": ("#", 40),
+            "line": ("行", 45),
+            "level": ("等级", 50),
+            "cat": ("分类", 90),
+            "hit": ("命中文本", 220),
+            "suggest": ("修改建议", 380),
+        }
+        for c in cols:
+            self.tree.heading(c, text=headers[c][0])
+            self.tree.column(c, width=headers[c][1], anchor="w")
+        vsb = ttk.Scrollbar(tab_list, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=vsb.set)
+        self.tree.pack(side="left", fill="both", expand=True, padx=(8, 0), pady=8)
+        vsb.pack(side="right", fill="y", pady=8)
+
+        # 底部状态栏
+        self.status_var = tk.StringVar(value="就绪  ·  支持粘贴文本、打开 .txt/.md 文件")
+        tk.Label(
+            self.root,
+            textvariable=self.status_var,
+            font=("Microsoft YaHei UI", 9),
+            fg=MUTED,
+            bg=BG,
+            anchor="w",
+        ).pack(fill="x", side="bottom", padx=14, pady=(0, 6))
+
+    # ---------- 功能 ----------
+    def open_file(self):
+        path = filedialog.askopenfilename(
+            title="选择论文文件",
+            filetypes=[("文本文件", "*.txt *.md"), ("所有文件", "*.*")],
+        )
+        if not path:
+            return
+        for enc in ("utf-8", "utf-8-sig", "gbk"):
+            try:
+                with open(path, "r", encoding=enc) as fh:
+                    content = fh.read()
+                break
+            except UnicodeDecodeError:
+                continue
+        else:
+            messagebox.showerror("错误", "无法读取文件编码，请另存为 UTF-8 的 txt 文件。")
+            return
+        self.input_text.delete("1.0", "end")
+        self.input_text.insert("1.0", content)
+        self.source_name = os.path.basename(path)
+        self.status_var.set("已打开：{0}".format(path))
+
+    def fill_demo(self):
+        self.input_text.delete("1.0", "end")
+        self.input_text.insert("1.0", DEMO_TEXT)
+        self.source_name = "内置示例"
+        self.status_var.set("已填入示例文本，点击「开始检测」试试。")
+
+    def clear(self):
+        self.input_text.delete("1.0", "end")
+        self.result_text.config(state="normal")
+        self.result_text.delete("1.0", "end")
+        self.result_text.insert("1.0", "检测结果会显示在这里。\n\n命中片段将按等级着色：\n  ● 红色 = 高危\n  ● 黄色 = 中危\n  ● 青色 = 低危\n\n点击「问题清单」可查看逐条修改建议。")
+        self.result_text.config(state="disabled")
+        for item in self.tree.get_children():
+            self.tree.delete(item)
+        self.score_var.set("评分：--   点击「开始检测」查看结果")
+        self.stat_var.set("")
+        self.btn_export.config(state="disabled")
+        self.findings = []
+        self.stats = None
+        self.status_var.set("已清空")
+
+    def run_detect(self):
+        text = self.input_text.get("1.0", "end-1c")
+        if not text.strip():
+            messagebox.showwarning("提示", "请先粘贴论文文本或点击「填入示例」。")
+            return
+        self.btn_run.config(state="disabled", text="检测中…")
+        self.status_var.set("正在检测…")
+        self.root.update_idletasks()
+        # 用线程避免界面卡死
+        t = threading.Thread(target=self._do_detect, args=(text,), daemon=True)
+        t.start()
+
+    def _do_detect(self, text):
+        try:
+            findings, stats = analyze(text)
+        except Exception as e:
+            self.root.after(0, lambda: messagebox.showerror("检测出错", str(e)))
+            self.root.after(0, self._reset_btn)
+            return
+        self.root.after(0, lambda: self._show_result(text, findings, stats))
+
+    def _reset_btn(self):
+        self.btn_run.config(state="normal", text="🔍 开始检测")
+
+    def _show_result(self, text, findings, stats):
+        self.source_text = text
+        self.findings = findings
+        self.stats = stats
+
+        # 评分卡片
+        score = stats["score"]
+        grade = stats["grade"]
+        self.score_var.set("评分：{0}/100  —  {1}".format(score, grade))
+        self.stat_var.set(
+            "字符数 {0}   ·   问题 {1} 处（每千字 {2}）   ·   高 {3} / 中 {4} / 低 {5}".format(
+                stats["chars"],
+                stats["total"],
+                stats["per_1000_chars"],
+                stats["by_level"]["high"],
+                stats["by_level"]["medium"],
+                stats["by_level"]["low"],
+            )
+        )
+        # 评分卡片颜色
+        if score >= 75:
+            color, bg = "#1a7f37", "#eaf7ee"
+        elif score >= 40:
+            color, bg = "#9a6b00", "#fff8e6"
+        else:
+            color, bg = "#c0392b", "#fdeceb"
+        self.score_card.config(bg=bg)
+        for w in self.score_card.winfo_children():
+            w.config(bg=bg, fg=color)
+
+        # 高亮文本
+        self.result_text.config(state="normal")
+        self.result_text.delete("1.0", "end")
+        cursor = 0
+        for f in findings:
+            if f.start < cursor:
+                continue
+            self.result_text.insert("end", text[cursor:f.start])
+            self.result_text.insert("end", f.text, f.level)
+            cursor = f.end
+        self.result_text.insert("end", text[cursor:])
+        self.result_text.config(state="disabled")
+
+        # 问题清单
+        for item in self.tree.get_children():
+            self.tree.delete(item)
+        level_cn = {"high": "高", "medium": "中", "low": "低"}
+        for i, f in enumerate(findings, 1):
+            self.tree.insert(
+                "",
+                "end",
+                values=(
+                    i,
+                    f.line,
+                    level_cn[f.level],
+                    f.category,
+                    f.text.replace("\n", " "),
+                    f.suggestion,
+                ),
+            )
+
+        self.btn_export.config(state="normal")
+        self.btn_run.config(state="normal", text="🔍 开始检测")
+        self.status_var.set("检测完成：共 {0} 处问题，评分 {1}".format(stats["total"], score))
+
+    def export_report(self):
+        if not self.stats:
+            return
+        path = filedialog.asksaveasfilename(
+            title="保存报告",
+            defaultextension=".md",
+            filetypes=[("Markdown 报告", "*.md"), ("HTML 报告", "*.html")],
+            initialfile="AI味检测报告.md",
+        )
+        if not path:
+            return
+        try:
+            if path.lower().endswith(".html"):
+                content = html_report(self.source_text, self.findings, self.stats, self.source_name)
+            else:
+                content = markdown_report(self.source_text, self.findings, self.stats, self.source_name)
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(content)
+            self.status_var.set("报告已保存：{0}".format(path))
+            messagebox.showinfo("完成", "报告已保存：\n{0}".format(path))
+        except Exception as e:
+            messagebox.showerror("保存失败", str(e))
+
+
+def main():
+    root = tk.Tk()
+    try:
+        # Windows 高分屏清晰显示
+        import ctypes
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+    except Exception:
+        pass
+    app = App(root)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()
