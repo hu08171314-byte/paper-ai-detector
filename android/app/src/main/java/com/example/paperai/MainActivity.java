@@ -70,6 +70,11 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public String getPlagiarism() {
+            return readAsset("plagiarism.json");
+        }
+
+        @JavascriptInterface
         public void copyText(final String text) {
             runOnUiThread(new Runnable() {
                 @Override

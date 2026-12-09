@@ -4,11 +4,13 @@
 
   var RULES_DATA = null;   // {rules, categoryOrder, levelLabel}
   var REPL_DATA = null;    // {safe, trailingPunct}
+  var PLAG_DATA = null;    // {n, corpus, bands, note}
   var LEVEL_PENALTY = { high: 6, medium: 3, low: 1 };
 
-  function init(rulesJson, replJson) {
+  function init(rulesJson, replJson, plagJson) {
     RULES_DATA = typeof rulesJson === 'string' ? JSON.parse(rulesJson) : rulesJson;
     REPL_DATA = typeof replJson === 'string' ? JSON.parse(replJson) : replJson;
+    if (plagJson) PLAG_DATA = typeof plagJson === 'string' ? JSON.parse(plagJson) : plagJson;
   }
 
   function lineOf(text, pos) {
@@ -131,10 +133,114 @@
     return { revised: result, changes: changes };
   }
 
+  /* ---------- 离线查重率（与 Python plagiarism.py 算法一致） ---------- */
+  function isKeep(ch) {
+    var c = ch.charCodeAt(0);
+    return (c >= 0x4e00 && c <= 0x9fff) ||
+           (c >= 97 && c <= 122) || (c >= 65 && c <= 90) ||
+           (c >= 48 && c <= 57);
+  }
+
+  /* 规范化：返回 {clean, posmap} */
+  function normalize(text) {
+    var clean = '', posmap = [];
+    for (var i = 0; i < text.length; i++) {
+      var ch = text.charAt(i);
+      if (!isKeep(ch)) continue;
+      if (ch >= 'A' && ch <= 'Z') ch = ch.toLowerCase();
+      clean += ch;
+      posmap.push(i);
+    }
+    return { clean: clean, posmap: posmap };
+  }
+
+  function levelOf(rate) {
+    var bands = (PLAG_DATA && PLAG_DATA.bands) || [[10, '低'], [25, '中']];
+    for (var i = 0; i < bands.length; i++) {
+      if (rate < bands[i][0]) return bands[i][1];
+    }
+    return '高';
+  }
+
+  /* 检测重复度，返回 {rate,dupChars,totalChars,bySource,segments,level,note} */
+  function checkPlagiarism(text) {
+    var n = (PLAG_DATA && PLAG_DATA.n) || 10;
+    var corpus = (PLAG_DATA && PLAG_DATA.corpus) || [];
+    var note = (PLAG_DATA && PLAG_DATA.note) || '';
+    var norm = normalize(text);
+    var clean = norm.clean, posmap = norm.posmap;
+    var total = clean.length;
+    if (total < n) {
+      return { rate: 0, dupChars: 0, totalChars: total,
+               bySource: { '公共语料': 0, '自我重复': 0 }, segments: [], level: '低', note: note };
+    }
+
+    // 语料 n-gram → 示例句
+    var corpusExamples = {};
+    corpus.forEach(function (sent) {
+      var cc = normalize(sent).clean;
+      for (var i = 0; i <= cc.length - n; i++) {
+        var g = cc.substring(i, i + n);
+        if (!Object.prototype.hasOwnProperty.call(corpusExamples, g)) corpusExamples[g] = sent;
+      }
+    });
+
+    // 文本 n-gram 与计数
+    var grams = [];
+    for (var i = 0; i <= total - n; i++) grams.push(clean.substring(i, i + n));
+    var counts = {};
+    grams.forEach(function (g) { counts[g] = (counts[g] || 0) + 1; });
+
+    var labels = new Array(total).fill(null);
+    var examples = {};
+    for (var i = 0; i < grams.length; i++) {
+      var g = grams[i], lab, ex;
+      if (Object.prototype.hasOwnProperty.call(corpusExamples, g)) {
+        lab = '公共语料'; ex = corpusExamples[g];
+      } else if (counts[g] > 1) {
+        var first = -1;
+        for (var j = 0; j <= i; j++) { if (grams[j] === g) { first = j; break; } }
+        lab = '自我重复';
+        ex = text.substring(posmap[first], posmap[first + n - 1] + 1);
+      } else { continue; }
+      for (var k = i; k < i + n; k++) { labels[k] = lab; examples[k] = ex; }
+    }
+
+    // 合并连续标记区间
+    var segments = [];
+    var k = 0;
+    while (k < total) {
+      if (labels[k] === null) { k++; continue; }
+      var j = k, labs = {};
+      while (j < total && labels[j] !== null) { labs[labels[j]] = 1; j++; }
+      var start = posmap[k], end = posmap[j - 1] + 1;
+      var labKeys = Object.keys(labs);
+      var source = labKeys.length === 1 ? labKeys[0] : '混合重复';
+      var ex = '';
+      for (var t = k; t < j; t++) { if (t in examples) { ex = examples[t]; break; } }
+      segments.push({
+        start: start, end: end, text: text.substring(start, end),
+        source: source, matched: ex,
+        line: text.substring(0, start).split('\n').length
+      });
+      k = j;
+    }
+
+    var dupChars = labels.filter(function (x) { return x !== null; }).length;
+    var rate = total ? Math.round(dupChars / total * 1000) / 10 : 0;
+    var bySource = { '公共语料': 0, '自我重复': 0 };
+    labels.forEach(function (x) { if (x in bySource) bySource[x]++; });
+    return {
+      rate: rate, dupChars: dupChars, totalChars: total,
+      bySource: bySource, segments: segments, level: levelOf(rate), note: note
+    };
+  }
+
   global.PaperAIEngine = {
     init: init,
     analyze: analyze,
     buildPlan: buildPlan,
-    applyReplacements: applyReplacements
+    applyReplacements: applyReplacements,
+    checkPlagiarism: checkPlagiarism
   };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -35,6 +35,7 @@
   .score{display:none;border-radius:10px;padding:14px;margin-bottom:12px;}
   .score .num{font-size:24px;font-weight:800;}
   .score .sub{font-size:12px;margin-top:4px;opacity:.85;}
+  .score .plag{font-size:14px;font-weight:700;margin-top:8px;padding-top:8px;border-top:1px solid rgba(0,0,0,.1);}
   .tabs{display:flex;gap:6px;margin-bottom:10px;}
   .tabs button{flex:1;background:#eef2fb;color:var(--primary);padding:9px 4px;font-size:13px;}
   .tabs button.on{background:var(--primary);color:#fff;font-weight:700;}
@@ -55,6 +56,15 @@
   .item .hit{font-weight:700;}
   .item .why{font-size:13px;margin:4px 0;color:#374151;}
   .item .sug{font-size:13px;color:var(--fix-fg);}
+  .plagtip{background:#fff8e6;border:1px solid #f0e0b0;color:#9a6b00;
+    border-radius:8px;padding:9px 11px;font-size:12px;margin-bottom:10px;line-height:1.6;}
+  .plag-item{border-left:4px solid #c0392b;padding:8px 10px;margin-bottom:8px;
+    background:#fbfbfc;border-radius:0 8px 8px 0;}
+  .plag-item.corp{border-left-color:#9a6b00;}
+  .plag-item .meta{font-size:12px;color:var(--muted);margin-bottom:3px;}
+  .plag-item .hit{font-weight:700;word-break:break-word;}
+  .plag-item .ref{font-size:12px;color:var(--muted);margin-top:4px;word-break:break-word;}
+  .plag-sum{font-size:13px;font-weight:700;margin-bottom:10px;}
   .fixtip{background:#eaf7ee;border:1px solid #cdebd4;color:var(--fix-fg);
     border-radius:8px;padding:9px 11px;font-size:12px;margin-bottom:10px;}
   .fixed-text{white-space:pre-wrap;word-break:break-word;line-height:1.8;font-size:14px;
@@ -70,7 +80,7 @@
 <body>
 <header>
   <h1>论文 AI 味检测器</h1>
-  <p>标出套话、翻译腔、冗余表达 · 一键生成修改稿</p>
+  <p>标出套话、翻译腔、冗余表达 · 离线查重率 · 一键生成修改稿</p>
 </header>
 
 <div class="wrap">
@@ -86,16 +96,23 @@
   <div class="score" id="scoreCard">
     <div class="num" id="scoreNum"></div>
     <div class="sub" id="scoreSub"></div>
+    <div class="plag" id="scorePlag"></div>
   </div>
 
   <div class="card" id="resultCard" style="display:none;">
     <div class="tabs">
       <button class="on" data-tab="hi">高亮文本</button>
       <button data-tab="list">问题清单</button>
+      <button data-tab="plag">查重详情</button>
       <button data-tab="fix">自动修改稿</button>
     </div>
     <div class="pane on" id="pane-hi"><div class="result-text" id="highlight"></div></div>
     <div class="pane" id="pane-list"><div id="issueList"></div></div>
+    <div class="pane" id="pane-plag">
+      <div class="plagtip">⚠ 离线估算：文中自我重复 + 内置常见学术表述重合，不等同知网 / Turnitin 正式查重，结果仅供参考。</div>
+      <div class="plag-sum" id="plagSum"></div>
+      <div id="plagList"></div>
+    </div>
     <div class="pane" id="pane-fix">
       <div class="fixtip">已自动应用安全修改（绿底为改动处），只动表达，不碰数字与结论。</div>
       <div class="row" style="margin-top:0;margin-bottom:10px;">
@@ -116,12 +133,13 @@
   var $=function(id){return document.getElementById(id);};
   var demo='随着人工智能技术的不断发展，其在教育领域的应用日益广泛。众所周知，个性化学习具有重要意义。本文旨在探讨智能导学系统对学习效果的影响。\n\n首先，系统能够根据学生的答题情况进行个性化推荐；其次，它可以为学生提供即时反馈；最后，系统还能生成学习报告。研究发现，实验组成绩显著高于对照组，这说明智能导学系统发挥了重要作用。\n\n综上所述，随着技术的进一步成熟，智能导学系统必将在未来发挥更加重要的作用，为教育事业的发展做出重要贡献。';
 
-  var rulesRaw=null, replRaw=null, ready=false;
+  var rulesRaw=null, replRaw=null, plagRaw=null, ready=false;
   function boot(){
     try{
       rulesRaw=AndroidBridge.getRules();
       replRaw=AndroidBridge.getReplacements();
-      PaperAIEngine.init(rulesRaw,replRaw);
+      try{ plagRaw=AndroidBridge.getPlagiarism(); }catch(e){ plagRaw=null; }
+      PaperAIEngine.init(rulesRaw,replRaw,plagRaw);
       ready=true;
     }catch(e){
       toast('内核加载失败：'+e.message);
@@ -133,7 +151,7 @@
   }
   function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
 
-  var state={findings:[],stats:null,fixed:''};
+  var state={findings:[],stats:null,plag:null,fixed:''};
 
   function detect(){
     if(!ready){toast('内核未就绪，请稍候');return;}
@@ -142,6 +160,8 @@
     var res=PaperAIEngine.analyze(text);
     state.findings=res.findings; state.stats=res.stats;
     var st=res.stats;
+    var plag=PaperAIEngine.checkPlagiarism(text);
+    state.plag=plag;
 
     // 评分卡片
     var card=$('scoreCard');
@@ -153,6 +173,26 @@
     card.style.background=bg; card.style.color=color;
     $('scoreNum').textContent='评分 '+st.score+' / 100';
     $('scoreSub').textContent=st.grade+' · 字符 '+st.chars+' · 问题 '+st.total+' 处（每千字 '+st.per1000+'）· 高'+st.byLevel.high+'/中'+st.byLevel.medium+'/低'+st.byLevel.low;
+    var pr=plag.rate;
+    var pc=pr<10?'#1a7f37':(pr<25?'#9a6b00':'#c0392b');
+    var pe=$('scorePlag');
+    pe.style.color=pc;
+    pe.textContent='查重率（离线估算） '+pr+'% — '+plag.level;
+
+    // 查重详情
+    $('plagSum').style.color=pc;
+    $('plagSum').textContent='查重率 '+pr+'% · 重复字数 '+plag.dupChars+'/'+plag.totalChars
+      +' · 公共语料 '+plag.bySource['公共语料']+' 字 · 自我重复 '+plag.bySource['自我重复']+' 字';
+    var ph='';
+    plag.segments.forEach(function(sg,i){
+      var cls=sg.source==='公共语料'?'corp':'';
+      ph+='<div class="plag-item '+cls+'">'
+        +'<div class="meta">#'+(i+1)+' · 第'+sg.line+'行 · '+esc(sg.source)+'</div>'
+        +'<div class="hit">'+esc(sg.text)+'</div>'
+        +'<div class="ref">命中参考：'+esc(sg.matched)+'</div>'
+        +'</div>';
+    });
+    $('plagList').innerHTML=ph||'<div class="empty">未检测到重复片段。</div>';
 
     // 高亮文本
     var html='',cursor=0;
@@ -193,7 +233,7 @@
 
     $('resultCard').style.display='block';
     $('resultCard').scrollIntoView({behavior:'smooth',block:'start'});
-    toast('检测完成：'+st.total+' 处问题，自动修改 '+fixed.changes.length+' 处');
+    toast('检测完成：'+st.total+' 处问题 · 查重率 '+pr+'% · 自动修改 '+fixed.changes.length+' 处');
   }
 
   function setTab(name){
@@ -229,7 +269,7 @@
   $('btnDemo').addEventListener('click',function(){$('input').value=demo;toast('已填入示例');});
   $('btnClear').addEventListener('click',function(){
     $('input').value='';$('resultCard').style.display='none';$('scoreCard').style.display='none';
-    state={findings:[],stats:null,fixed:''};toast('已清空');
+    state={findings:[],stats:null,plag:null,fixed:''};toast('已清空');
   });
   $('btnCopy').addEventListener('click',copy);
   $('btnShare').addEventListener('click',share);
