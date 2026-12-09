@@ -485,6 +485,9 @@ class App:
                 stats["by_level"]["low"],
             )
         )
+        struct_flags = (stats.get("structure") or {}).get("flags") or []
+        if struct_flags:
+            self.stat_var.set(self.stat_var.get() + "   ·   结构提示 {0} 项".format(len(struct_flags)))
         # 评分卡片颜色（与新分档对齐：≥80 自然 / 50–80 有问题 / <50 明显）
         if score >= 80:
             color, bg = "#1a7f37", "#eaf7ee"
@@ -570,6 +573,15 @@ class App:
                     f.text.replace("\n", " "),
                     f.suggestion,
                 ),
+            )
+
+        # 结构指标：整篇节奏异常是“提示”，不是某句话的问题，单独排在清单末尾
+        structure = stats.get("structure") or {}
+        for note in structure.get("flags", []):
+            self.tree.insert(
+                "",
+                "end",
+                values=("—", "全文", "提示", "结构", "", note),
             )
 
         # 自动修改稿（直显）

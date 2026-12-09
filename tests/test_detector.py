@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """简单自测：不依赖 pytest，直接运行 python tests/test_detector.py。"""
 
+import math
 import os
 import sys
 
@@ -8,6 +9,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from analyzer import analyze  # noqa: E402
 from plagiarism import check_plagiarism  # noqa: E402
+from structure import analyze_structure  # noqa: E402
 
 
 def check(condition, message):
@@ -126,6 +128,50 @@ def main():
               t_stats["per_100_chars"], w_stats["per_100_chars"]))
     check(abs(t_stats["score"] - w_stats["score"]) < 5,
           "长度不影响评分：{0} vs {1}".format(t_stats["score"], w_stats["score"]))
+
+    # 16. 结构指标：人类长段落不该被判结构异常
+    human_long = (
+        "表2报告了基准回归结果。列(1)只控制年份固定效应，核心解释变量 digital 的系数为 0.184，t 值 4.31；"
+        "列(2)进一步加入地区固定效应后，系数略降至 0.162，仍在 1% 水平上显著。\n"
+        "值得注意的是，交互项 digital×west 的系数为 -0.057（p<0.05），这意味着数字化对中西部地区的边际效应"
+        "比东部低约三分之一。这一差异与既有文献的推断一致：基础设施薄弱会削弱技术扩散的收益。\n"
+        "我们还做了两项稳健性检验。一是把样本限制在规模以上工业企业，二是将核心解释变量替换为滞后一期值，"
+        "结论均未发生实质变化。\n"
+        "当然，本文的识别策略依赖平行趋势假设。虽然事件研究法的结果支持这一假设，但 2020 年疫情冲击"
+        "可能同时影响数字化投入与产出效率，这一干扰难以完全剔除。"
+    )
+    s = analyze_structure(human_long)
+    check(s["available"], "人类长段落结构指标可计算")
+    check(not s["flags"], "人类长段落无结构红旗：{0}".format(s["flags"]))
+    check(s["penalty"] == 0, "人类长段落不因结构扣分")
+
+    # 17. 结构指标：AI 长文应命中至少两项
+    ai_long = (
+        "随着人工智能技术的快速发展，教育信息化已成为推动教育现代化的重要力量。"
+        "人工智能技术能够为教学过程提供精准的数据支持，从而提升教学决策的科学性。\n"
+        "首先，人工智能技术可以有效提升课堂教学的效率。通过对学生学习行为的实时采集与分析，"
+        "教师能够及时调整教学策略，实现个性化教学。其次，人工智能技术能够优化教育资源的配置方式。"
+        "借助智能推荐算法，优质课程资源可以被精准推送到有需求的学生面前。\n"
+        "然而，人工智能技术在教育领域的应用也面临诸多挑战。数据安全与隐私保护问题日益突出，"
+        "算法偏见可能导致教育不公平现象的加剧。因此，需要建立完善的制度规范，保障技术应用的合理性与正当性。\n"
+        "综上所述，人工智能技术对教育领域产生了深远影响。未来研究应进一步关注技术应用的实际效果，"
+        "探索人机协同的教学模式，为教育高质量发展提供有力支撑。"
+    )
+    s = analyze_structure(ai_long)
+    check(len(s["flags"]) >= 2, "AI 长文结构红旗 ≥2 项，实际 {0}".format(len(s["flags"])))
+    check(s["penalty"] > 0, "AI 长文结构扣分 {0}".format(s["penalty"]))
+
+    # 18. 结构扣分确实拉低了总分，且不会扣穿到 0 以下
+    _, st = analyze(ai_long)
+    word_only = round(100 * math.exp(-st["per_100_chars"] / 2.5), 1)
+    check(st["score"] <= word_only,
+          "结构扣分拉低总分：词表 {0} → 最终 {1}".format(word_only, st["score"]))
+    check(st["score"] >= 1.0, "评分下限保持 1 分：{0}".format(st["score"]))
+
+    # 19. 短文本不计算结构指标
+    s = analyze_structure("样本量不足两百字。这句话只是用来占位，凑不出节奏。")
+    check(not s["available"], "短文本不计算结构指标")
+    check(s["penalty"] == 0, "短文本结构不扣分")
 
     print("\n全部测试通过。")
 

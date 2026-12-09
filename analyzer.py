@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass, asdict
 
 from rules import RULES, CATEGORY_ORDER, LEVEL_LABEL
+from structure import analyze_structure
 
 
 @dataclass
@@ -172,6 +173,12 @@ def analyze(text):
     d = stats["per_100_chars"]
     stats["score"] = round(100 * math.exp(-d / DENSITY_DECAY), 1)
 
+    # 结构指标：词表看不出的“整篇节奏太齐”，多条红旗同时出现才扣分（最多 12 分）
+    stats["structure"] = analyze_structure(text)
+    penalty = stats["structure"].get("penalty") or 0.0
+    if penalty:
+        stats["score"] = round(max(stats["score"] - penalty, 1.0), 1)
+
     s = stats["score"]
     if s >= 80:
         stats["grade"] = "自然，AI 味很低"
@@ -250,4 +257,23 @@ def summary_lines(stats):
     ]
     for cat in CATEGORY_ORDER:
         lines.append("  - {0}: {1}".format(cat, stats["by_category"][cat]))
+
+    structure = stats.get("structure") or {}
+    if structure.get("available"):
+        m = structure["metrics"]
+        parts = []
+        if m.get("sentence_cv") is not None:
+            parts.append("句长变异 {0}".format(m["sentence_cv"]))
+        if m.get("paragraph_cv") is not None:
+            parts.append("段落变异 {0}".format(m["paragraph_cv"]))
+        if m.get("connector_ratio") is not None:
+            parts.append("连接词开头 {0}%".format(int(m["connector_ratio"] * 100)))
+        if m.get("ngram_repeat") is not None:
+            parts.append("4字重复 {0}%".format(round(m["ngram_repeat"] * 100, 1)))
+        lines.append("结构指标：" + "，".join(parts) if parts else "结构指标：样本不足")
+        for note in structure["flags"]:
+            lines.append("  - {0}".format(note))
+        if structure["penalty"]:
+            lines.append("  - 结构异常共 {0} 项，已从评分中扣 {1} 分".format(
+                len(structure["flags"]), structure["penalty"]))
     return lines

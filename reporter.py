@@ -116,6 +116,28 @@ def markdown_report(text, findings, stats, source="输入文本", plag=None, web
     ]
     for cat in CATEGORY_ORDER:
         lines.append("| {0} | {1} |".format(cat, stats["by_category"][cat]))
+
+    structure = stats.get("structure") or {}
+    if structure.get("flags"):
+        m = structure["metrics"]
+        lines += ["", "## 结构指标（整篇节奏，非单句问题）", ""]
+        pairs = [
+            ("句长变异系数", m.get("sentence_cv"), 0.33, "偏低说明句子长短过于齐整"),
+            ("段落长度变异系数", m.get("paragraph_cv"), 0.18, "偏低说明段落像等长切分"),
+            ("句首连接词占比", m.get("connector_ratio"), 0.40, "偏高说明过渡词堆叠"),
+            ("4 字片段重复率", m.get("ngram_repeat"), 0.10, "偏高说明句式自我复读"),
+        ]
+        lines.append("| 指标 | 实测 | 参考阈值 | 说明 |")
+        lines.append("| --- | ---: | ---: | --- |")
+        for name, value, limit, note in pairs:
+            shown = "—" if value is None else value
+            lines.append("| {0} | {1} | {2} | {3} |".format(name, shown, limit, note))
+        lines += ["", "命中项："]
+        for note in structure["flags"]:
+            lines.append("- {0}".format(note))
+        if structure["penalty"]:
+            lines.append("- 结构异常共 {0} 项，已从评分中扣 {1} 分".format(
+                len(structure["flags"]), structure["penalty"]))
     lines += [
         "",
         "| 等级 | 数量 |",
