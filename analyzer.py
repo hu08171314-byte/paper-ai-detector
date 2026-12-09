@@ -137,6 +137,15 @@ def build_highlight_html(text, findings):
     return "".join(out).replace("\n", "<br>")
 
 
+def recheck(text):
+    """对改稿后的文本再跑一次检测，返回 (findings, stats)。
+
+    用于自动改稿后的复检：标明「改完仍残留 N 处需人工处理」，
+    避免误以为改稿已经把 AI 味表达清干净。
+    """
+    return analyze(text)
+
+
 def summary_lines(stats):
     """返回统计摘要的字符串列表。"""
     lines = [

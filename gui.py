@@ -10,7 +10,7 @@ import threading
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
-from analyzer import analyze
+from analyzer import analyze, recheck
 from plagiarism import check_plagiarism
 from webcheck import check_web
 from reporter import markdown_report, html_report
@@ -64,6 +64,7 @@ class App:
         self.source_text = ""
         self.source_name = "输入文本"
         self.fixed_content = ""  # 自动修改后的纯文本，供复制/保存
+        self.fixed_tip_var = tk.StringVar(value="✓ 已自动应用安全修改（绿底为改动处）  ·  只动表达，不碰数字与结论")
 
         self._build_ui()
 
@@ -280,7 +281,7 @@ class App:
         fix_tip.pack(fill="x", padx=12, pady=(10, 6))
         tk.Label(
             fix_tip,
-            text="✓ 已自动应用安全修改（绿底为改动处）  ·  只动表达，不碰数字与结论",
+            textvariable=self.fixed_tip_var,
             font=("Microsoft YaHei UI", 9),
             fg="#1a7f37",
             bg="#eaf7ee",
@@ -574,6 +575,16 @@ class App:
         # 自动修改稿（直显）
         plans = build_all_plans(text, findings)
         revised, changes = apply_replacements(text, plans)
+        # 改稿后复检：统计仍残留、需人工处理的 AI 味表达
+        re_findings, re_stats = recheck(revised)
+        if re_stats["total"] > 0:
+            self.fixed_tip_var.set(
+                "✓ 已自动应用安全修改（绿底为改动处）  ·  改稿后仍残留 {0} 处需人工处理".format(
+                    re_stats["total"]
+                )
+            )
+        else:
+            self.fixed_tip_var.set("✓ 已自动应用安全修改，复检未发现残留 AI 味表达")
         self.fixed_content = revised
         self.fixed_text.config(state="normal")
         self.fixed_text.delete("1.0", "end")
@@ -598,8 +609,8 @@ class App:
         self.btn_run.config(state="normal", text="🔍 开始检测")
         web_rate = "{0}%".format(web.rate) if web is not None else "—"
         self.status_var.set(
-            "检测完成：问题 {0} 处 / 评分 {1}  ·  查重率 {2}%  ·  网络重合度 {3}  ·  自动修改 {4} 处".format(
-                stats["total"], score, plag.rate, web_rate, len(changes)
+            "检测完成：问题 {0} 处 / 评分 {1}  ·  查重率 {2}%  ·  网络重合度 {3}  ·  自动修改 {4} 处  ·  改稿后残留 {5} 处".format(
+                stats["total"], score, plag.rate, web_rate, len(changes), re_stats["total"]
             )
         )
 
