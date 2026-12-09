@@ -23,8 +23,8 @@ class Finding:
         return asdict(self)
 
 
-# 各等级扣分
-LEVEL_PENALTY = {"high": 6, "medium": 3, "low": 1}
+# 各等级扣分（放宽：命中问题扣分减半，文本更不易被判 AI 味重）
+LEVEL_PENALTY = {"high": 3, "medium": 1.5, "low": 0.5}
 
 
 def line_of(text, pos):
@@ -75,20 +75,22 @@ def analyze(text):
         stats["per_1000_chars"] = round(stats["total"] / stats["chars"] * 1000, 2)
 
     penalty = sum(LEVEL_PENALTY[f.level] for f in findings)
-    # 密度修正：仅对较长文本（>=300 字）生效，避免短文本被过度扣分；最多额外扣 20 分
+    # 密度修正：仅对较长文本（>=300 字）生效，避免短文本被过度扣分；
+    # 放宽：每千字问题数超过 12 才触发密度扣分，系数 0.3，最多额外扣 10 分
     density_extra = 0.0
-    if stats["chars"] >= 300 and stats["per_1000_chars"] > 8:
-        density_extra = min(20.0, (stats["per_1000_chars"] - 8) * 0.5)
+    if stats["chars"] >= 300 and stats["per_1000_chars"] > 12:
+        density_extra = min(10.0, (stats["per_1000_chars"] - 12) * 0.3)
     stats["score"] = max(0, round(100 - penalty - density_extra, 1))
 
     s = stats["score"]
-    if s >= 90:
+    # 等级门槛下移（放宽）：同样的命中量，评分更易落在更自然的档位
+    if s >= 85:
         stats["grade"] = "自然，AI 味很低"
-    elif s >= 75:
+    elif s >= 65:
         stats["grade"] = "较自然，少量痕迹"
-    elif s >= 60:
+    elif s >= 50:
         stats["grade"] = "AI 味较明显"
-    elif s >= 40:
+    elif s >= 30:
         stats["grade"] = "AI 味明显，建议修改"
     else:
         stats["grade"] = "AI 味严重，需重点润色"

@@ -7,9 +7,10 @@ from datetime import datetime
 from analyzer import build_highlight_html, summary_lines
 from rules import CATEGORY_ORDER, LEVEL_LABEL
 from plagiarism import summary_lines as plag_summary_lines
+from webcheck import summary_lines as web_summary_lines
 
 
-def print_console(text, findings, stats, show_text=True, color=True, plag=None):
+def print_console(text, findings, stats, show_text=True, color=True, plag=None, web=None):
     """在终端打印检测结果。"""
     if not color:
         import re
@@ -34,6 +35,20 @@ def print_console(text, findings, stats, show_text=True, color=True, plag=None):
                 print(
                     "    - 第{0}行 [{1}] {2}".format(
                         seg.line, seg.source, seg.text.replace("\n", " ")[:40]
+                    )
+                )
+    if web is not None:
+        print("-" * 64)
+        for line in web_summary_lines(web):
+            print(clean(line))
+        if web.hits:
+            print("  网络命中片段（前 10 处）：")
+            for h in web.hits[:10]:
+                print(
+                    "    - 第{0}行 相似度 {1}  {2}  《{3}》".format(
+                        h.line, round(h.similarity, 2),
+                        h.snippet.replace("\n", " ")[:30],
+                        h.title[:30],
                     )
                 )
     print("-" * 64)
@@ -62,7 +77,7 @@ def print_console(text, findings, stats, show_text=True, color=True, plag=None):
 _ANSI_RE = None
 
 
-def markdown_report(text, findings, stats, source="输入文本", plag=None):
+def markdown_report(text, findings, stats, source="输入文本", plag=None, web=None):
     """生成 Markdown 报告字符串。"""
     lines = [
         "# 论文 AI 味检测报告",
@@ -83,6 +98,15 @@ def markdown_report(text, findings, stats, source="输入文本", plag=None):
         ]
     if plag is not None:
         lines += ["", "> 查重说明：{0}".format(plag.note)]
+    if web is not None:
+        state = "联网" if web.online else "离线兜底（未联网）"
+        lines += [
+            "",
+            "- 网络重合度（{0}）：**{1}%**  命中片段 {2}/{3}".format(
+                state, web.rate, web.hit_snippets, web.total_snippets
+            ),
+            "> {0}".format(web.note),
+        ]
     lines += [
         "",
         "## 统计概览",
@@ -143,6 +167,21 @@ def markdown_report(text, findings, stats, source="输入文本", plag=None):
                     i, seg.line, seg.source, hit[:60], ref[:60]
                 )
             )
+    # 联网命中片段
+    if web is not None and web.hits:
+        lines += ["", "## 网络命中片段（联网查重）", ""]
+        lines += [
+            "| # | 行 | 相似度 | 片段 | 命中标题 | 链接 |",
+            "| ---: | ---: | ---: | --- | --- | --- |",
+        ]
+        for i, h in enumerate(web.hits, 1):
+            snip = h.snippet.replace("\n", " ").replace("|", "\\|")
+            title = h.title.replace("|", "\\|")
+            lines.append(
+                "| {0} | {1} | {2} | {3} | {4} | {5} |".format(
+                    i, h.line, round(h.similarity, 2), snip[:40], title[:40], h.url
+                )
+            )
     lines.append("")
     return "\n".join(lines)
 
@@ -177,7 +216,7 @@ pre{{background:#f7f7f7;padding:14px;border-radius:6px;white-space:pre-wrap;word
 </body></html>"""
 
 
-def html_report(text, findings, stats, source="输入文本", plag=None):
+def html_report(text, findings, stats, source="输入文本", plag=None, web=None):
     cat_rows = "".join(
         "<tr><td>{0}</td><td>{1}</td></tr>".format(cat, stats["by_category"][cat])
         for cat in CATEGORY_ORDER
@@ -215,6 +254,23 @@ def html_report(text, findings, stats, source="输入文本", plag=None):
             "{0}</table>".format(plag_rows)
         )
 
+    web_section = ""
+    if web is not None and web.hits:
+        web_rows = "".join(
+            "<tr><td>{0}</td><td>{1}</td><td>{2}</td><td>{3}</td><td>{4}</td><td>{5}</td></tr>".format(
+                i, h.line, round(h.similarity, 2),
+                html.escape(h.snippet.replace("\n", " ")[:40]),
+                html.escape(h.title[:40]),
+                html.escape(h.url),
+            )
+            for i, h in enumerate(web.hits, 1)
+        )
+        web_section = (
+            "<h2>网络命中片段（联网查重）</h2>"
+            "<table><tr><th>#</th><th>行</th><th>相似度</th><th>片段</th><th>命中标题</th><th>链接</th></tr>"
+            "{0}</table>".format(web_rows)
+        )
+
     return HTML_TEMPLATE.format(
         time=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         source=html.escape(source),
@@ -228,6 +284,6 @@ def html_report(text, findings, stats, source="输入文本", plag=None):
         plag_note=html.escape(plag.note) if plag is not None else "",
         cat_rows=cat_rows,
         finding_rows=finding_rows,
-        plag_section=plag_section,
+        plag_section=plag_section + web_section,
         body=build_highlight_html(text, findings),
     )
