@@ -40,12 +40,12 @@ jobs:
 
       - name: Stage APK
         run: |
-          mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/paper-ai-detector.apk
-          ls -lh dist
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/dist/paper-ai-detector.apk"
+          ls -lh "$GITHUB_WORKSPACE/dist"
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
           name: paper-ai-detector-apk
-          path: dist/paper-ai-detector.apk
+          path: ${{ github.workspace }}/dist/paper-ai-detector.apk
