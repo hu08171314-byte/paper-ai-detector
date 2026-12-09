@@ -13,3 +13,12 @@ report.html
 build/
 dist/
 *.spec
+
+# Android：本地构建工具链（2GB，不提交）、构建产物、本机配置
+.buildtools/
+android/.gradle/
+android/local.properties
+android/app/build/
+*.log
+
+# Android 源码里的 assets JSON 由 rules.py/fixes.py 自动生成，保留以便离线构建
