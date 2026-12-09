@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>论文 AI 味检测器</title>
+<style>
+  :root{
+    --primary:#2c6bed; --primary-dark:#1f52be; --bg:#f5f6f8; --card:#fff;
+    --text:#1f2329; --muted:#6b7280; --line:#e5e7eb;
+    --high-bg:#ffd9d9; --high-fg:#c0392b; --med-bg:#fff2c4; --med-fg:#9a6b00;
+    --low-bg:#d9f0f7; --low-fg:#0e6b8a; --fix-bg:#d9f0d9; --fix-fg:#1a7f37;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;font-size:15px;}
+  header{background:var(--primary);color:#fff;padding:16px 16px 14px;
+    box-shadow:0 2px 8px rgba(44,107,237,.25);}
+  header h1{margin:0;font-size:18px;font-weight:700;}
+  header p{margin:5px 0 0;font-size:12px;color:#dbe7ff;}
+  .wrap{padding:12px;}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;
+    padding:12px;margin-bottom:12px;box-shadow:0 1px 3px rgba(0,0,0,.03);}
+  textarea{width:100%;min-height:150px;border:1px solid var(--line);border-radius:8px;
+    padding:12px;font-size:15px;line-height:1.6;resize:vertical;color:var(--text);
+    background:#fbfbfc;font-family:inherit;}
+  textarea:focus{outline:none;border-color:var(--primary);}
+  .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;}
+  button{border:0;border-radius:8px;padding:11px 14px;font-size:14px;font-family:inherit;
+    background:#eef2fb;color:var(--primary);cursor:pointer;transition:.15s;}
+  button:active{transform:scale(.97);}
+  button.primary{background:var(--primary);color:#fff;font-weight:700;flex:1;}
+  button.ghost{background:#f3f4f6;color:#4b5563;}
+  button:disabled{opacity:.45;cursor:default;}
+  .score{display:none;border-radius:10px;padding:14px;margin-bottom:12px;}
+  .score .num{font-size:24px;font-weight:800;}
+  .score .sub{font-size:12px;margin-top:4px;opacity:.85;}
+  .score .plag{font-size:14px;font-weight:700;margin-top:8px;padding-top:8px;border-top:1px solid rgba(0,0,0,.1);}
+  .tabs{display:flex;gap:6px;margin-bottom:10px;}
+  .tabs button{flex:1;background:#eef2fb;color:var(--primary);padding:9px 4px;font-size:13px;}
+  .tabs button.on{background:var(--primary);color:#fff;font-weight:700;}
+  .pane{display:none;}
+  .pane.on{display:block;}
+  .result-text{white-space:pre-wrap;word-break:break-word;line-height:1.75;font-size:14px;}
+  mark.h{border-radius:3px;padding:1px 2px;}
+  mark.h.high{background:var(--high-bg);color:var(--high-fg);}
+  mark.h.medium{background:var(--med-bg);color:var(--med-fg);}
+  mark.h.low{background:var(--low-bg);color:var(--low-fg);}
+  .empty{color:var(--muted);font-size:13px;line-height:1.7;padding:8px 2px;}
+  .item{border-left:4px solid var(--line);padding:8px 10px;margin-bottom:8px;
+    background:#fbfbfc;border-radius:0 8px 8px 0;}
+  .item.high{border-color:var(--high-fg);}
+  .item.medium{border-color:var(--med-fg);}
+  .item.low{border-color:var(--low-fg);}
+  .item .meta{font-size:12px;color:var(--muted);margin-bottom:3px;}
+  .item .hit{font-weight:700;}
+  .item .why{font-size:13px;margin:4px 0;color:#374151;}
+  .item .sug{font-size:13px;color:var(--fix-fg);}
+  .plagtip{background:#fff8e6;border:1px solid #f0e0b0;color:#9a6b00;
+    border-radius:8px;padding:9px 11px;font-size:12px;margin-bottom:10px;line-height:1.6;}
+  .plag-item{border-left:4px solid #c0392b;padding:8px 10px;margin-bottom:8px;
+    background:#fbfbfc;border-radius:0 8px 8px 0;}
+  .plag-item.corp{border-left-color:#9a6b00;}
+  .plag-item .meta{font-size:12px;color:var(--muted);margin-bottom:3px;}
+  .plag-item .hit{font-weight:700;word-break:break-word;}
+  .plag-item .ref{font-size:12px;color:var(--muted);margin-top:4px;word-break:break-word;}
+  .plag-sum{font-size:13px;font-weight:700;margin-bottom:10px;}
+  .fixtip{background:#eaf7ee;border:1px solid #cdebd4;color:var(--fix-fg);
+    border-radius:8px;padding:9px 11px;font-size:12px;margin-bottom:10px;}
+  .fixed-text{white-space:pre-wrap;word-break:break-word;line-height:1.8;font-size:14px;
+    background:#fbfbfc;border-radius:8px;padding:12px;}
+  .fixed-text mark{background:var(--fix-bg);color:var(--fix-fg);border-radius:3px;}
+  .toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);
+    background:rgba(31,35,41,.92);color:#fff;padding:10px 18px;border-radius:20px;
+    font-size:13px;opacity:0;pointer-events:none;transition:.25s;z-index:99;}
+  .toast.show{opacity:1;}
+  footer{text-align:center;color:var(--muted);font-size:11px;padding:6px 12px 20px;}
+</style>
+</head>
+<body>
+<header>
+  <h1>论文 AI 味检测器</h1>
+  <p>标出套话、翻译腔、冗余表达 · 离线查重率 · 一键生成修改稿</p>
+</header>
+
+<div class="wrap">
+  <div class="card">
+    <textarea id="input" placeholder="在这里粘贴你的论文段落……"></textarea>
+    <div class="row">
+      <button class="primary" id="btnDetect">开始检测</button>
+      <button class="ghost" id="btnDemo">填入示例</button>
+      <button class="ghost" id="btnClear">清空</button>
+    </div>
+  </div>
+
+  <div class="score" id="scoreCard">
+    <div class="num" id="scoreNum"></div>
+    <div class="sub" id="scoreSub"></div>
+    <div class="plag" id="scorePlag"></div>
+  </div>
+
+  <div class="card" id="resultCard" style="display:none;">
+    <div class="tabs">
+      <button class="on" data-tab="hi">高亮文本</button>
+      <button data-tab="list">问题清单</button>
+      <button data-tab="plag">查重详情</button>
+      <button data-tab="fix">自动修改稿</button>
+    </div>
+    <div class="pane on" id="pane-hi"><div class="result-text" id="highlight"></div></div>
+    <div class="pane" id="pane-list"><div id="issueList"></div></div>
+    <div class="pane" id="pane-plag">
+      <div class="plagtip">⚠ 离线估算：文中自我重复 + 内置常见学术表述重合，不等同知网 / Turnitin 正式查重，结果仅供参考。</div>
+      <div class="plag-sum" id="plagSum"></div>
+      <div id="plagList"></div>
+    </div>
+    <div class="pane" id="pane-fix">
+      <div class="fixtip">已自动应用安全修改（绿底为改动处），只动表达，不碰数字与结论。</div>
+      <div class="row" style="margin-top:0;margin-bottom:10px;">
+        <button id="btnCopy">复制全文</button>
+        <button id="btnShare">分享文本</button>
+      </div>
+      <div class="fixed-text" id="fixedText"></div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+<footer>基于本地规则 · 结果仅供参考，请结合上下文判断</footer>
+
+<script src="engine.js"></script>
+<script>
+(function(){
+  var $=function(id){return document.getElementById(id);};
+  var demo='随着人工智能技术的不断发展，其在教育领域的应用日益广泛。众所周知，个性化学习具有重要意义。本文旨在探讨智能导学系统对学习效果的影响。\n\n首先，系统能够根据学生的答题情况进行个性化推荐；其次，它可以为学生提供即时反馈；最后，系统还能生成学习报告。研究发现，实验组成绩显著高于对照组，这说明智能导学系统发挥了重要作用。\n\n综上所述，随着技术的进一步成熟，智能导学系统必将在未来发挥更加重要的作用，为教育事业的发展做出重要贡献。';
+
+  var rulesRaw=null, replRaw=null, plagRaw=null, ready=false;
+  function boot(){
+    try{
+      rulesRaw=AndroidBridge.getRules();
+      replRaw=AndroidBridge.getReplacements();
+      try{ plagRaw=AndroidBridge.getPlagiarism(); }catch(e){ plagRaw=null; }
+      PaperAIEngine.init(rulesRaw,replRaw,plagRaw);
+      ready=true;
+    }catch(e){
+      toast('内核加载失败：'+e.message);
+    }
+  }
+  function toast(msg){
+    var t=$('toast'); t.textContent=msg; t.classList.add('show');
+    clearTimeout(t._timer); t._timer=setTimeout(function(){t.classList.remove('show');},2200);
+  }
+  function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+
+  var state={findings:[],stats:null,plag:null,fixed:''};
+
+  function detect(){
+    if(!ready){toast('内核未就绪，请稍候');return;}
+    var text=$('input').value;
+    if(!text.trim()){toast('请先粘贴论文文本');return;}
+    var res=PaperAIEngine.analyze(text);
+    state.findings=res.findings; state.stats=res.stats;
+    var st=res.stats;
+    var plag=PaperAIEngine.checkPlagiarism(text);
+    state.plag=plag;
+
+    // 评分卡片
+    var card=$('scoreCard');
+    card.style.display='block';
+    var color,bg;
+    if(st.score>=80){color='#1a7f37';bg='#eaf7ee';}
+    else if(st.score>=50){color='#9a6b00';bg='#fff8e6';}
+    else{color='#c0392b';bg='#fdeceb';}
+    card.style.background=bg; card.style.color=color;
+    $('scoreNum').textContent='评分 '+st.score+' / 100';
+    var sub=st.grade+' · 字符 '+st.chars+' · 问题 '+st.total+' 处（每千字 '+st.per1000+'）· 高'+st.byLevel.high+'/中'+st.byLevel.medium+'/低'+st.byLevel.low;
+    if(st.structure&&st.structure.flags&&st.structure.flags.length){sub+=' · 结构提示 '+st.structure.flags.length+' 项';}
+    $('scoreSub').textContent=sub;
+    var pr=plag.rate;
+    var pc=pr<10?'#1a7f37':(pr<25?'#9a6b00':'#c0392b');
+    var pe=$('scorePlag');
+    pe.style.color=pc;
+    pe.textContent='查重率（离线估算） '+pr+'% — '+plag.level;
+
+    // 查重详情
+    $('plagSum').style.color=pc;
+    $('plagSum').textContent='查重率 '+pr+'% · 重复字数 '+plag.dupChars+'/'+plag.totalChars
+      +' · 公共语料 '+plag.bySource['公共语料']+' 字 · 自我重复 '+plag.bySource['自我重复']+' 字';
+    var ph='';
+    plag.segments.forEach(function(sg,i){
+      var cls=sg.source==='公共语料'?'corp':'';
+      ph+='<div class="plag-item '+cls+'">'
+        +'<div class="meta">#'+(i+1)+' · 第'+sg.line+'行 · '+esc(sg.source)+'</div>'
+        +'<div class="hit">'+esc(sg.text)+'</div>'
+        +'<div class="ref">命中参考：'+esc(sg.matched)+'</div>'
+        +'</div>';
+    });
+    $('plagList').innerHTML=ph||'<div class="empty">未检测到重复片段。</div>';
+
+    // 高亮文本
+    var html='',cursor=0;
+    res.findings.forEach(function(f){
+      if(f.start<cursor)return;
+      html+=esc(text.substring(cursor,f.start));
+      html+='<mark class="h '+f.level+'" title="'+esc(f.category)+'">'+esc(f.text)+'</mark>';
+      cursor=f.end;
+    });
+    html+=esc(text.substring(cursor));
+    $('highlight').innerHTML=html;
+
+    // 问题清单
+    var lv={high:'高',medium:'中',low:'低'};
+    var list='';
+    res.findings.forEach(function(f,i){
+      list+='<div class="item '+f.level+'">'
+        +'<div class="meta">#'+(i+1)+' · 第'+f.line+'行 · '+lv[f.level]+'级 · '+esc(f.category)+'</div>'
+        +'<div class="hit">'+esc(f.text)+'</div>'
+        +'<div class="why">'+esc(f.why)+'</div>'
+        +'<div class="sug">'+esc(f.suggestion)+'</div>'
+        +'</div>';
+    });
+    if(st.structure&&st.structure.flags){
+      st.structure.flags.forEach(function(note){
+        list+='<div class="item low">'
+          +'<div class="meta">结构提示 · 全文 · 非单句问题</div>'
+          +'<div class="hit">整篇节奏异常</div>'
+          +'<div class="why">'+esc(note)+'</div>'
+          +'<div class="sug">结构类问题不针对某一句话，改法是打散句长与段落长度，减少重复句式。</div>'
+          +'</div>';
+      });
+    }
+    $('issueList').innerHTML=list||'<div class="empty">没有发现问题。</div>';
+
+    // 自动修改稿
+    var fixed=PaperAIEngine.applyReplacements(text,res.findings);
+    state.fixed=fixed.revised;
+    var fhtml='',fc=0;
+    fixed.changes.forEach(function(c){
+      if(c.newStart<fc)return;
+      fhtml+=esc(fixed.revised.substring(fc,c.newStart));
+      if(c.newEnd>c.newStart) fhtml+='<mark>'+esc(fixed.revised.substring(c.newStart,c.newEnd))+'</mark>';
+      fc=c.newEnd;
+    });
+    fhtml+=esc(fixed.revised.substring(fc));
+    $('fixedText').innerHTML=fhtml||'<div class="empty">无需修改或改动均为删除。</div>';
+
+    $('resultCard').style.display='block';
+    $('resultCard').scrollIntoView({behavior:'smooth',block:'start'});
+    toast('检测完成：'+st.total+' 处问题 · 查重率 '+pr+'% · 自动修改 '+fixed.changes.length+' 处');
+  }
+
+  function setTab(name){
+    document.querySelectorAll('.tabs button').forEach(function(b){
+      b.classList.toggle('on',b.getAttribute('data-tab')===name);
+    });
+    document.querySelectorAll('.pane').forEach(function(p){
+      p.classList.toggle('on',p.id==='pane-'+name);
+    });
+  }
+
+  function copy(){
+    if(!state.fixed){toast('暂无修改稿');return;}
+    try{
+      AndroidBridge.copyText(state.fixed);
+      toast('已复制，可粘贴回论文');
+    }catch(e){
+      // 回退：Web 剪贴板
+      var ta=document.createElement('textarea');ta.value=state.fixed;
+      document.body.appendChild(ta);ta.select();
+      try{document.execCommand('copy');toast('已复制');}catch(err){toast('复制失败');}
+      document.body.removeChild(ta);
+    }
+  }
+
+  function share(){
+    if(!state.fixed){toast('暂无修改稿');return;}
+    try{AndroidBridge.shareText(state.fixed);}catch(e){toast('分享不可用');}
+  }
+
+  document.addEventListener('DOMContentLoaded',boot);
+  $('btnDetect').addEventListener('click',detect);
+  $('btnDemo').addEventListener('click',function(){$('input').value=demo;toast('已填入示例');});
+  $('btnClear').addEventListener('click',function(){
+    $('input').value='';$('resultCard').style.display='none';$('scoreCard').style.display='none';
+    state={findings:[],stats:null,plag:null,fixed:''};toast('已清空');
+  });
+  $('btnCopy').addEventListener('click',copy);
+  $('btnShare').addEventListener('click',share);
+  document.querySelectorAll('.tabs button').forEach(function(b){
+    b.addEventListener('click',function(){setTab(b.getAttribute('data-tab'));});
+  });
+})();
+</script>
+</body>
+</html>
