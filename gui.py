@@ -10,8 +10,9 @@ import threading
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
-from analyzer import analyze
+from analyzer import analyze, recheck
 from plagiarism import check_plagiarism
+from webcheck import check_web
 from reporter import markdown_report, html_report
 from word_export import export_annotated, export_revised
 from fixes import build_all_plans, apply_replacements
@@ -58,9 +59,12 @@ class App:
         self.findings = []
         self.stats = None
         self.plag = None
+        self.web = None
+        self.online_var = tk.BooleanVar(value=True)
         self.source_text = ""
         self.source_name = "输入文本"
         self.fixed_content = ""  # 自动修改后的纯文本，供复制/保存
+        self.fixed_tip_var = tk.StringVar(value="✓ 已自动应用安全修改（绿底为改动处）  ·  只动表达，不碰数字与结论")
 
         self._build_ui()
 
@@ -113,6 +117,18 @@ class App:
             **btn_style,
         )
         self.btn_revised.pack(side="left", padx=(0, 8))
+
+        self.chk_online = tk.Checkbutton(
+            toolbar,
+            text="🌐 联网查重",
+            variable=self.online_var,
+            font=("Microsoft YaHei UI", 10),
+            bg=BG,
+            fg=TEXT,
+            activebackground=BG,
+            selectcolor="#eaf1ff",
+        )
+        self.chk_online.pack(side="right", padx=(0, 10))
 
         self.btn_run = tk.Button(
             toolbar,
@@ -265,7 +281,7 @@ class App:
         fix_tip.pack(fill="x", padx=12, pady=(10, 6))
         tk.Label(
             fix_tip,
-            text="✓ 已自动应用安全修改（绿底为改动处）  ·  只动表达，不碰数字与结论",
+            textvariable=self.fixed_tip_var,
             font=("Microsoft YaHei UI", 9),
             fg="#1a7f37",
             bg="#eaf7ee",
@@ -419,6 +435,7 @@ class App:
         self.findings = []
         self.stats = None
         self.plag = None
+        self.web = None
         self.status_var.set("已清空")
 
     def run_detect(self):
@@ -437,20 +454,22 @@ class App:
         try:
             findings, stats = analyze(text)
             plag = check_plagiarism(text)
+            web = check_web(text) if self.online_var.get() else None
         except Exception as e:
             self.root.after(0, lambda: messagebox.showerror("检测出错", str(e)))
             self.root.after(0, self._reset_btn)
             return
-        self.root.after(0, lambda: self._show_result(text, findings, stats, plag))
+        self.root.after(0, lambda: self._show_result(text, findings, stats, plag, web))
 
     def _reset_btn(self):
         self.btn_run.config(state="normal", text="🔍 开始检测")
 
-    def _show_result(self, text, findings, stats, plag):
+    def _show_result(self, text, findings, stats, plag, web=None):
         self.source_text = text
         self.findings = findings
         self.stats = stats
         self.plag = plag
+        self.web = web
 
         # 评分卡片
         score = stats["score"]
@@ -482,23 +501,45 @@ class App:
         pcolor = "#1a7f37" if pr < 10 else ("#9a6b00" if pr < 25 else "#c0392b")
         self.plag_var.set("查重率（离线估算）：{0}%  —  {1}".format(pr, plag.level))
         self.plag_label.config(fg=pcolor)  # 评分卡片统一染色后恢复查重标签色
+        web_note = ""
+        if web is not None:
+            state = "联网" if web.online else "离线兜底"
+            web_note = "   ·   网络重合度 {0}%（{1}，命中 {2}/{3}）".format(
+                web.rate, state, web.hit_snippets, web.total_snippets
+            )
         self.plag_summary_var.set(
-            "重复字数 {0}/{1}   ·   公共语料重合 {2} 字   ·   自我重复 {3} 字".format(
+            "重复字数 {0}/{1}   ·   公共语料重合 {2} 字   ·   自我重复 {3} 字{4}".format(
                 plag.dup_chars, plag.total_chars,
                 plag.by_source.get("公共语料", 0), plag.by_source.get("自我重复", 0),
+                web_note,
             )
         )
         for item in self.plag_tree.get_children():
             self.plag_tree.delete(item)
+        row = 0
         for i, seg in enumerate(plag.segments, 1):
+            row += 1
             self.plag_tree.insert(
                 "", "end",
                 values=(
-                    i, seg.line, seg.source,
+                    row, seg.line, seg.source,
                     seg.text.replace("\n", " "),
                     seg.matched.replace("\n", " "),
                 ),
             )
+        # 联网命中片段追加到查重详情
+        if web is not None and web.hits:
+            for h in web.hits:
+                row += 1
+                ref = "《{0}》 {1}".format(h.title, h.snippet_ref)
+                self.plag_tree.insert(
+                    "", "end",
+                    values=(
+                        row, h.line, "网络重合",
+                        h.snippet.replace("\n", " "),
+                        ref.replace("\n", " "),
+                    ),
+                )
 
         # 高亮文本
         self.result_text.config(state="normal")
@@ -534,6 +575,16 @@ class App:
         # 自动修改稿（直显）
         plans = build_all_plans(text, findings)
         revised, changes = apply_replacements(text, plans)
+        # 改稿后复检：统计仍残留、需人工处理的 AI 味表达
+        re_findings, re_stats = recheck(revised)
+        if re_stats["total"] > 0:
+            self.fixed_tip_var.set(
+                "✓ 已自动应用安全修改（绿底为改动处）  ·  改稿后仍残留 {0} 处需人工处理".format(
+                    re_stats["total"]
+                )
+            )
+        else:
+            self.fixed_tip_var.set("✓ 已自动应用安全修改，复检未发现残留 AI 味表达")
         self.fixed_content = revised
         self.fixed_text.config(state="normal")
         self.fixed_text.delete("1.0", "end")
@@ -556,9 +607,10 @@ class App:
         self.btn_annotated.config(state="normal")
         self.btn_revised.config(state="normal")
         self.btn_run.config(state="normal", text="🔍 开始检测")
+        web_rate = "{0}%".format(web.rate) if web is not None else "—"
         self.status_var.set(
-            "检测完成：问题 {0} 处 / 评分 {1}  ·  查重率 {2}%  ·  自动修改 {3} 处".format(
-                stats["total"], score, plag.rate, len(changes)
+            "检测完成：问题 {0} 处 / 评分 {1}  ·  查重率 {2}%  ·  网络重合度 {3}  ·  自动修改 {4} 处  ·  改稿后残留 {5} 处".format(
+                stats["total"], score, plag.rate, web_rate, len(changes), re_stats["total"]
             )
         )
 
@@ -575,9 +627,9 @@ class App:
             return
         try:
             if path.lower().endswith(".html"):
-                content = html_report(self.source_text, self.findings, self.stats, self.source_name, self.plag)
+                content = html_report(self.source_text, self.findings, self.stats, self.source_name, self.plag, web=self.web)
             else:
-                content = markdown_report(self.source_text, self.findings, self.stats, self.source_name, self.plag)
+                content = markdown_report(self.source_text, self.findings, self.stats, self.source_name, self.plag, web=self.web)
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(content)
             self.status_var.set("报告已保存：{0}".format(path))

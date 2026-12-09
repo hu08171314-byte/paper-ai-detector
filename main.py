@@ -16,6 +16,7 @@ import sys
 
 from analyzer import analyze
 from plagiarism import check_plagiarism
+from webcheck import check_web
 from reporter import print_console, markdown_report, html_report
 
 DEMO_TEXT = """随着人工智能技术的不断发展，其在教育领域的应用日益广泛。众所周知，个性化学习具有重要意义。本文旨在探讨智能导学系统对学习效果的影响。
@@ -61,6 +62,7 @@ def main(argv=None):
     parser.add_argument("--no-text", action="store_true", help="控制台不打印高亮全文")
     parser.add_argument("--no-color", action="store_true", help="关闭终端颜色")
     parser.add_argument("--demo", action="store_true", help="运行内置示例文本")
+    parser.add_argument("--no-online", action="store_true", help="仅离线查重，不联网检索")
     args = parser.parse_args(argv)
 
     if args.demo:
@@ -75,9 +77,10 @@ def main(argv=None):
 
     findings, stats = analyze(text)
     plag = check_plagiarism(text)
+    web = None if args.no_online else check_web(text)
     print_console(
         text, findings, stats,
-        show_text=not args.no_text, color=not args.no_color, plag=plag,
+        show_text=not args.no_text, color=not args.no_color, plag=plag, web=web,
     )
 
     if args.output:
@@ -86,12 +89,12 @@ def main(argv=None):
         if parent and not os.path.isdir(parent):
             os.makedirs(parent, exist_ok=True)
         with open(out, "w", encoding="utf-8") as fh:
-            fh.write(markdown_report(text, findings, stats, source, plag))
+            fh.write(markdown_report(text, findings, stats, source, plag, web=web))
         print("\nMarkdown 报告已保存：{0}".format(out))
         if args.html:
             html_path = os.path.splitext(out)[0] + ".html"
             with open(html_path, "w", encoding="utf-8") as fh:
-                fh.write(html_report(text, findings, stats, source, plag))
+                fh.write(html_report(text, findings, stats, source, plag, web=web))
             print("HTML 报告已保存：{0}".format(html_path))
 
     # 退出码：仅当作质量门禁时可用，此处始终返回 0
