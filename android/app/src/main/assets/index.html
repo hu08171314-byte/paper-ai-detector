@@ -238,6 +238,8 @@
     });
     if(aiCfg.provider && presets[aiCfg.provider]) sel.value=aiCfg.provider;
     sel.addEventListener('change',function(){applyPreset(sel.value);});
+    // 首次使用（未保存过地址）自动填入默认服务商的 base_url / model，用户只需填 Key
+    if(!aiCfg.base_url){ applyPreset(sel.value); }
 
     // 全局回调：Java 联网完成后调用
     window.__paperAiCb=function(jsonStr){
@@ -509,9 +511,18 @@
     var req={base_url:base,api_key:key,model:model,
       system:'你是一个 API 连通性测试助手。',user:'请只回复两个字：正常',
       max_tokens:32,timeout:timeout};
-    window.__paperAiTestCb=function(res){
-      if(res.ok) toast('✅ 连接成功，接口可用');
-      else toast('❌ 连接失败：'+(res.error||'未知错误'));
+    window.__paperAiTestCb=function(jsonStr){
+      var res;
+      try{ res=JSON.parse(jsonStr); }
+      catch(e){ $('apiNote').innerHTML='<span style="color:var(--high-fg);">❌ 连接失败：返回数据无法解析（'+esc(e.message)+'）</span>'; toast('❌ 连接失败：返回数据无法解析'); return; }
+      if(res.ok){
+        $('apiNote').innerHTML='<span style="color:var(--fix-fg);">✅ 连接成功，接口可用，可以保存并勾选联网检测了。</span>';
+        toast('✅ 连接成功，接口可用');
+      }else{
+        var err=String(res.error||'未知错误');
+        $('apiNote').innerHTML='<span style="color:var(--high-fg);">❌ 连接失败：'+esc(err)+'</span>';
+        toast('❌ 连接失败：'+err.slice(0,40));
+      }
     };
     try{ AndroidBridge.aiDetect(JSON.stringify(req),'window.__paperAiTestCb'); }
     catch(e){ toast('测试失败：'+e.message); }

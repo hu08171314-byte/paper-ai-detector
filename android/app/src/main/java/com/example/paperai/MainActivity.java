@@ -219,9 +219,17 @@ public class MainActivity extends Activity {
                     } catch (Exception e) {
                         String msg = e.getMessage() == null ? e.toString() : e.getMessage();
                         String low = msg.toLowerCase();
-                        if (low.contains("failed to connect") || low.contains("timed out")
+                        // 把常见 HTTP 错误翻译成中文可操作提示（保留原始响应片段便于排查）
+                        String detail = msg.length() > 160 ? msg.substring(0, 160) : msg;
+                        if (msg.startsWith("HTTP 401") || msg.startsWith("HTTP 403")) {
+                            msg = "API Key 无效或无权限（" + detail + "）。请确认 Key 正确、账户可用。";
+                        } else if (msg.startsWith("HTTP 404")) {
+                            msg = "接口地址不正确（" + detail + "）。base_url 一般填到 /v1 即可，程序会自动补 /chat/completions。";
+                        } else if (msg.startsWith("HTTP 429")) {
+                            msg = "请求过于频繁或额度不足（" + detail + "）。稍后再试或检查账户余额。";
+                        } else if (low.contains("failed to connect") || low.contains("timed out")
                                 || low.contains("time out") || low.contains("unable to resolve")) {
-                            msg = "网络连接失败或超时，请检查网络、base_url 与超时设置。";
+                            msg = "网络连接失败或超时，请检查手机网络、base_url 与超时设置。";
                         }
                         // 用 JSONObject.quote 构造，避免 catch 块内再抛 JSONException
                         callJs(cb, "{\"ok\":false,\"error\":" + JSONObject.quote(msg) + "}");
