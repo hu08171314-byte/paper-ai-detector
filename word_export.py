@@ -42,7 +42,7 @@ def _base_doc(title, subtitle):
 
 
 def _stat_line(stats):
-    return (
+    line = (
         "来源：{0}    评分：{1}/100（{2}）    问题：{3} 处    字符数：{4}".format(
             stats.get("source", "输入文本"),
             stats["score"],
@@ -51,6 +51,11 @@ def _stat_line(stats):
             stats["chars"],
         )
     )
+    if "plag_rate" in stats:
+        line += "    查重率（离线估算）：{0}%（{1}）".format(
+            stats["plag_rate"], stats.get("plag_level", "")
+        )
+    return line
 
 
 def _comment_body(finding, plan_text, with_original=True):

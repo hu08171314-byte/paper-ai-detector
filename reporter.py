@@ -6,9 +6,10 @@ from datetime import datetime
 
 from analyzer import build_highlight_html, summary_lines
 from rules import CATEGORY_ORDER, LEVEL_LABEL
+from plagiarism import summary_lines as plag_summary_lines
 
 
-def print_console(text, findings, stats, show_text=True, color=True):
+def print_console(text, findings, stats, show_text=True, color=True, plag=None):
     """在终端打印检测结果。"""
     if not color:
         import re
@@ -23,6 +24,18 @@ def print_console(text, findings, stats, show_text=True, color=True):
     print("=" * 64)
     for line in summary_lines(stats):
         print(clean(line))
+    if plag is not None:
+        print("-" * 64)
+        for line in plag_summary_lines(plag):
+            print(clean(line))
+        if plag.segments:
+            print("  重复片段（前 10 处）：")
+            for seg in plag.segments[:10]:
+                print(
+                    "    - 第{0}行 [{1}] {2}".format(
+                        seg.line, seg.source, seg.text.replace("\n", " ")[:40]
+                    )
+                )
     print("-" * 64)
 
     if show_text:
@@ -49,7 +62,7 @@ def print_console(text, findings, stats, show_text=True, color=True):
 _ANSI_RE = None
 
 
-def markdown_report(text, findings, stats, source="输入文本"):
+def markdown_report(text, findings, stats, source="输入文本", plag=None):
     """生成 Markdown 报告字符串。"""
     lines = [
         "# 论文 AI 味检测报告",
@@ -59,6 +72,18 @@ def markdown_report(text, findings, stats, source="输入文本"):
         "- 评分：**{0}/100 — {1}**".format(stats["score"], stats["grade"]),
         "- 字符数：{0}".format(stats["chars"]),
         "- 问题总数：{0}（每千字 {1}）".format(stats["total"], stats["per_1000_chars"]),
+    ]
+    if plag is not None:
+        lines += [
+            "- 查重率（离线估算）：**{0}% — {1}**".format(plag.rate, plag.level),
+            "- 重复字数：{0}/{1}（公共语料 {2} 字 / 自我重复 {3} 字）".format(
+                plag.dup_chars, plag.total_chars,
+                plag.by_source.get("公共语料", 0), plag.by_source.get("自我重复", 0),
+            ),
+        ]
+    if plag is not None:
+        lines += ["", "> 查重说明：{0}".format(plag.note)]
+    lines += [
         "",
         "## 统计概览",
         "",
@@ -103,6 +128,21 @@ def markdown_report(text, findings, stats, source="输入文本"):
             cursor = f.end
         lines.append(text[cursor:])
         lines.append("```")
+    # 查重重复片段
+    if plag is not None and plag.segments:
+        lines += ["", "## 重复片段（查重）", ""]
+        lines += [
+            "| # | 行 | 来源 | 重复文字 | 命中参考 |",
+            "| ---: | ---: | --- | --- | --- |",
+        ]
+        for i, seg in enumerate(plag.segments, 1):
+            hit = seg.text.replace("\n", " ").replace("|", "\\|")
+            ref = seg.matched.replace("\n", " ").replace("|", "\\|")
+            lines.append(
+                "| {0} | {1} | {2} | {3} | {4} |".format(
+                    i, seg.line, seg.source, hit[:60], ref[:60]
+                )
+            )
     lines.append("")
     return "\n".join(lines)
 
@@ -125,17 +165,19 @@ pre{{background:#f7f7f7;padding:14px;border-radius:6px;white-space:pre-wrap;word
 </style></head><body>
 <h1>论文 AI 味检测报告</h1>
 <p class="meta">检测时间：{time}　|　来源：{source}　|　评分：<b>{score}/100 — {grade}</b></p>
-<p class="meta">字符数：{chars}　|　问题总数：{total}（每千字 {density}）</p>
+<p class="meta">字符数：{chars}　|　问题总数：{total}（每千字 {density}）　|　查重率（离线估算）：<b>{plag_rate}% — {plag_level}</b></p>
+<p class="meta">{plag_note}</p>
 <h2>统计概览</h2>
 <table><tr><th>分类</th><th>数量</th></tr>{cat_rows}</table>
 <h2>问题清单</h2>
 <table><tr><th>#</th><th>行</th><th>等级</th><th>分类</th><th>命中文本</th><th>建议</th></tr>{finding_rows}</table>
+{plag_section}
 <h2>原文（问题已标注）</h2>
 <pre>{body}</pre>
 </body></html>"""
 
 
-def html_report(text, findings, stats, source="输入文本"):
+def html_report(text, findings, stats, source="输入文本", plag=None):
     cat_rows = "".join(
         "<tr><td>{0}</td><td>{1}</td></tr>".format(cat, stats["by_category"][cat])
         for cat in CATEGORY_ORDER
@@ -154,6 +196,25 @@ def html_report(text, findings, stats, source="输入文本"):
         )
     if not finding_rows:
         finding_rows = '<tr><td colspan="6">未检测到规则库中的问题表达。</td></tr>'
+
+    plag_section = ""
+    if plag is not None:
+        plag_rows = "".join(
+            "<tr><td>{0}</td><td>{1}</td><td>{2}</td><td>{3}</td><td>{4}</td></tr>".format(
+                i, seg.line, html.escape(seg.source),
+                html.escape(seg.text.replace("\n", " ")[:80]),
+                html.escape(seg.matched.replace("\n", " ")[:80]),
+            )
+            for i, seg in enumerate(plag.segments, 1)
+        )
+        if not plag_rows:
+            plag_rows = '<tr><td colspan="5">未检测到重复片段。</td></tr>'
+        plag_section = (
+            "<h2>重复片段（查重）</h2>"
+            "<table><tr><th>#</th><th>行</th><th>来源</th><th>重复文字</th><th>命中参考</th></tr>"
+            "{0}</table>".format(plag_rows)
+        )
+
     return HTML_TEMPLATE.format(
         time=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         source=html.escape(source),
@@ -162,7 +223,11 @@ def html_report(text, findings, stats, source="输入文本"):
         chars=stats["chars"],
         total=stats["total"],
         density=stats["per_1000_chars"],
+        plag_rate=plag.rate if plag is not None else 0.0,
+        plag_level=html.escape(plag.level) if plag is not None else "-",
+        plag_note=html.escape(plag.note) if plag is not None else "",
         cat_rows=cat_rows,
         finding_rows=finding_rows,
+        plag_section=plag_section,
         body=build_highlight_html(text, findings),
     )

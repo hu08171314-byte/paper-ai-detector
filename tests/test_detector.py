@@ -7,6 +7,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from analyzer import analyze  # noqa: E402
+from plagiarism import check_plagiarism  # noqa: E402
 
 
 def check(condition, message):
@@ -43,6 +44,22 @@ def main():
     # 6. 行号正确
     findings, stats = analyze("第一行正常。\n随着社会发展，具有重要意义。")
     check(any(f.line == 2 for f in findings), "行号定位正确")
+
+    # 7. 查重率：干净原创文本应接近 0
+    r = check_plagiarism("量子纠缠态在超导电路中的相干时间测得为 93 微秒，误差棒见图三。")
+    check(r.rate == 0.0, "原创短文本查重率为 0：{0}%".format(r.rate))
+
+    # 8. 查重率：自我重复应被检出
+    dup = "本研究采用问卷调查方法收集数据并进行分析。" * 3
+    r = check_plagiarism(dup)
+    check(r.rate > 0 and any(s.source in ("自我重复", "混合重复") for s in r.segments),
+          "自我重复被检出：查重率 {0}%，片段 {1}".format(r.rate, len(r.segments)))
+
+    # 9. 查重率：公共语料重合应被检出
+    r = check_plagiarism("综上所述，本研究得出以下主要结论，希望对后续研究提供一定的参考和借鉴。")
+    check(any(s.source in ("公共语料", "混合重复") for s in r.segments),
+          "公共语料重合被检出：查重率 {0}%".format(r.rate))
+    check(0 <= r.rate <= 100, "查重率在 0-100 之间：{0}".format(r.rate))
 
     print("\n全部测试通过。")
 

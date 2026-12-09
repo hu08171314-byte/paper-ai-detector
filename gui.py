@@ -11,12 +11,13 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
 from analyzer import analyze
+from plagiarism import check_plagiarism
 from reporter import markdown_report, html_report
 from word_export import export_annotated, export_revised
 from fixes import build_all_plans, apply_replacements
 
 APP_TITLE = "论文 AI 味检测器"
-VERSION = "1.3 桌面版 · 自动修改直显"
+VERSION = "1.4 桌面版 · AI味检测 + 离线查重"
 
 # 配色
 BG = "#f5f6f8"
@@ -56,6 +57,7 @@ class App:
 
         self.findings = []
         self.stats = None
+        self.plag = None
         self.source_text = ""
         self.source_name = "输入文本"
         self.fixed_content = ""  # 自动修改后的纯文本，供复制/保存
@@ -198,7 +200,18 @@ class App:
             bg="#f0f4ff",
             anchor="w",
             justify="left",
-        ).pack(fill="x", padx=12, pady=(0, 8))
+        ).pack(fill="x", padx=12, pady=(0, 2))
+        self.plag_var = tk.StringVar(value="")
+        self.plag_label = tk.Label(
+            self.score_card,
+            textvariable=self.plag_var,
+            font=("Microsoft YaHei UI", 10, "bold"),
+            fg=PRIMARY,
+            bg="#f0f4ff",
+            anchor="w",
+            justify="left",
+        )
+        self.plag_label.pack(fill="x", padx=12, pady=(0, 8))
 
         # 结果笔记本：高亮文本 / 问题清单
         self.notebook = ttk.Notebook(right)
@@ -293,6 +306,47 @@ class App:
             "changed", background="#d9f0d9", foreground="#1a7f37"
         )
 
+        # Tab 4：查重详情
+        tab_plag = tk.Frame(self.notebook, bg=CARD)
+        self.notebook.add(tab_plag, text="查重详情")
+        plag_tip = tk.Frame(tab_plag, bg="#fff8e6", highlightbackground="#f0e0b0", highlightthickness=1)
+        plag_tip.pack(fill="x", padx=12, pady=(10, 6))
+        tk.Label(
+            plag_tip,
+            text="⚠ 离线估算：文中自我重复 + 内置常见学术表述重合，不等同知网/Turnitin 正式查重",
+            font=("Microsoft YaHei UI", 9),
+            fg=MED_FG,
+            bg="#fff8e6",
+            anchor="w",
+            wraplength=520,
+        ).pack(side="left", padx=10, pady=7)
+        self.plag_summary_var = tk.StringVar(value="")
+        tk.Label(
+            tab_plag,
+            textvariable=self.plag_summary_var,
+            font=("Microsoft YaHei UI", 10, "bold"),
+            fg=TEXT,
+            bg=CARD,
+            anchor="w",
+            justify="left",
+        ).pack(fill="x", padx=14, pady=(2, 6))
+        cols_p = ("no", "line", "src", "hit", "ref")
+        self.plag_tree = ttk.Treeview(tab_plag, columns=cols_p, show="headings", height=8)
+        headers_p = {
+            "no": ("#", 36),
+            "line": ("行", 42),
+            "src": ("来源", 80),
+            "hit": ("重复文字", 230),
+            "ref": ("命中参考", 320),
+        }
+        for c in cols_p:
+            self.plag_tree.heading(c, text=headers_p[c][0])
+            self.plag_tree.column(c, width=headers_p[c][1], anchor="w")
+        vsb_p = ttk.Scrollbar(tab_plag, orient="vertical", command=self.plag_tree.yview)
+        self.plag_tree.configure(yscrollcommand=vsb_p.set)
+        self.plag_tree.pack(side="left", fill="both", expand=True, padx=(8, 0), pady=(0, 8))
+        vsb_p.pack(side="right", fill="y", pady=(0, 8))
+
         # 底部状态栏
         self.status_var = tk.StringVar(value="就绪  ·  支持粘贴文本、打开 .txt/.md 文件")
         tk.Label(
@@ -343,6 +397,10 @@ class App:
             self.tree.delete(item)
         self.score_var.set("评分：--   点击「开始检测」查看结果")
         self.stat_var.set("")
+        self.plag_var.set("")
+        self.plag_summary_var.set("")
+        for item in self.plag_tree.get_children():
+            self.plag_tree.delete(item)
         self.fixed_content = ""
         self.fixed_text.config(state="normal")
         self.fixed_text.delete("1.0", "end")
@@ -360,6 +418,7 @@ class App:
         self.btn_revised.config(state="disabled")
         self.findings = []
         self.stats = None
+        self.plag = None
         self.status_var.set("已清空")
 
     def run_detect(self):
@@ -377,19 +436,21 @@ class App:
     def _do_detect(self, text):
         try:
             findings, stats = analyze(text)
+            plag = check_plagiarism(text)
         except Exception as e:
             self.root.after(0, lambda: messagebox.showerror("检测出错", str(e)))
             self.root.after(0, self._reset_btn)
             return
-        self.root.after(0, lambda: self._show_result(text, findings, stats))
+        self.root.after(0, lambda: self._show_result(text, findings, stats, plag))
 
     def _reset_btn(self):
         self.btn_run.config(state="normal", text="🔍 开始检测")
 
-    def _show_result(self, text, findings, stats):
+    def _show_result(self, text, findings, stats, plag):
         self.source_text = text
         self.findings = findings
         self.stats = stats
+        self.plag = plag
 
         # 评分卡片
         score = stats["score"]
@@ -415,6 +476,29 @@ class App:
         self.score_card.config(bg=bg)
         for w in self.score_card.winfo_children():
             w.config(bg=bg, fg=color)
+
+        # 查重率
+        pr = plag.rate
+        pcolor = "#1a7f37" if pr < 10 else ("#9a6b00" if pr < 25 else "#c0392b")
+        self.plag_var.set("查重率（离线估算）：{0}%  —  {1}".format(pr, plag.level))
+        self.plag_label.config(fg=pcolor)  # 评分卡片统一染色后恢复查重标签色
+        self.plag_summary_var.set(
+            "重复字数 {0}/{1}   ·   公共语料重合 {2} 字   ·   自我重复 {3} 字".format(
+                plag.dup_chars, plag.total_chars,
+                plag.by_source.get("公共语料", 0), plag.by_source.get("自我重复", 0),
+            )
+        )
+        for item in self.plag_tree.get_children():
+            self.plag_tree.delete(item)
+        for i, seg in enumerate(plag.segments, 1):
+            self.plag_tree.insert(
+                "", "end",
+                values=(
+                    i, seg.line, seg.source,
+                    seg.text.replace("\n", " "),
+                    seg.matched.replace("\n", " "),
+                ),
+            )
 
         # 高亮文本
         self.result_text.config(state="normal")
@@ -473,8 +557,8 @@ class App:
         self.btn_revised.config(state="normal")
         self.btn_run.config(state="normal", text="🔍 开始检测")
         self.status_var.set(
-            "检测完成：共 {0} 处问题，评分 {1}  ·  已自动修改 {2} 处（见「自动修改稿」）".format(
-                stats["total"], score, len(changes)
+            "检测完成：问题 {0} 处 / 评分 {1}  ·  查重率 {2}%  ·  自动修改 {3} 处".format(
+                stats["total"], score, plag.rate, len(changes)
             )
         )
 
@@ -491,9 +575,9 @@ class App:
             return
         try:
             if path.lower().endswith(".html"):
-                content = html_report(self.source_text, self.findings, self.stats, self.source_name)
+                content = html_report(self.source_text, self.findings, self.stats, self.source_name, self.plag)
             else:
-                content = markdown_report(self.source_text, self.findings, self.stats, self.source_name)
+                content = markdown_report(self.source_text, self.findings, self.stats, self.source_name, self.plag)
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(content)
             self.status_var.set("报告已保存：{0}".format(path))
@@ -513,8 +597,12 @@ class App:
         if not path:
             return
         try:
+            stats = dict(self.stats)
+            if self.plag:
+                stats["plag_rate"] = self.plag.rate
+                stats["plag_level"] = self.plag.level
             export_annotated(
-                self.source_text, self.findings, self.stats, path, self.source_name
+                self.source_text, self.findings, stats, path, self.source_name
             )
             self.status_var.set("批注审阅稿已保存：{0}".format(path))
             messagebox.showinfo(
@@ -537,8 +625,12 @@ class App:
         if not path:
             return
         try:
+            stats = dict(self.stats)
+            if self.plag:
+                stats["plag_rate"] = self.plag.rate
+                stats["plag_level"] = self.plag.level
             out, revised, changes = export_revised(
-                self.source_text, self.findings, self.stats, path, self.source_name
+                self.source_text, self.findings, stats, path, self.source_name
             )
             self.status_var.set(
                 "自动修改稿已保存：{0}（应用 {1} 处安全修改）".format(path, len(changes))
