@@ -15,6 +15,7 @@ import os
 import sys
 
 from analyzer import analyze
+from plagiarism import check_plagiarism
 from reporter import print_console, markdown_report, html_report
 
 DEMO_TEXT = """随着人工智能技术的不断发展，其在教育领域的应用日益广泛。众所周知，个性化学习具有重要意义。本文旨在探讨智能导学系统对学习效果的影响。
@@ -73,7 +74,11 @@ def main(argv=None):
         return 1
 
     findings, stats = analyze(text)
-    print_console(text, findings, stats, show_text=not args.no_text, color=not args.no_color)
+    plag = check_plagiarism(text)
+    print_console(
+        text, findings, stats,
+        show_text=not args.no_text, color=not args.no_color, plag=plag,
+    )
 
     if args.output:
         out = os.path.abspath(args.output)
@@ -81,12 +86,12 @@ def main(argv=None):
         if parent and not os.path.isdir(parent):
             os.makedirs(parent, exist_ok=True)
         with open(out, "w", encoding="utf-8") as fh:
-            fh.write(markdown_report(text, findings, stats, source))
+            fh.write(markdown_report(text, findings, stats, source, plag))
         print("\nMarkdown 报告已保存：{0}".format(out))
         if args.html:
             html_path = os.path.splitext(out)[0] + ".html"
             with open(html_path, "w", encoding="utf-8") as fh:
-                fh.write(html_report(text, findings, stats, source))
+                fh.write(html_report(text, findings, stats, source, plag))
             print("HTML 报告已保存：{0}".format(html_path))
 
     # 退出码：仅当作质量门禁时可用，此处始终返回 0
