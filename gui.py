@@ -485,10 +485,10 @@ class App:
                 stats["by_level"]["low"],
             )
         )
-        # 评分卡片颜色
-        if score >= 75:
+        # 评分卡片颜色（与新分档对齐：≥80 自然 / 50–80 有问题 / <50 明显）
+        if score >= 80:
             color, bg = "#1a7f37", "#eaf7ee"
-        elif score >= 40:
+        elif score >= 50:
             color, bg = "#9a6b00", "#fff8e6"
         else:
             color, bg = "#c0392b", "#fdeceb"
