@@ -33,9 +33,11 @@
   button.ghost{background:#f3f4f6;color:#4b5563;}
   button:disabled{opacity:.45;cursor:default;}
   .score{display:none;border-radius:10px;padding:14px;margin-bottom:12px;}
+  .score .label{font-size:12px;font-weight:700;opacity:.9;margin-bottom:6px;}
   .score .num{font-size:24px;font-weight:800;}
   .score .sub{font-size:12px;margin-top:4px;opacity:.85;}
   .score .plag{font-size:14px;font-weight:700;margin-top:8px;padding-top:8px;border-top:1px solid rgba(0,0,0,.1);}
+  .score .ai-hint{font-size:12px;margin-top:8px;padding-top:8px;border-top:1px solid rgba(0,0,0,.1);opacity:.92;line-height:1.6;}
   .tabs{display:flex;gap:6px;margin-bottom:10px;}
   .tabs button{flex:1;background:#eef2fb;color:var(--primary);padding:9px 4px;font-size:13px;}
   .tabs button.on{background:var(--primary);color:#fff;font-weight:700;}
@@ -166,9 +168,11 @@
   </div>
 
   <div class="score" id="scoreCard">
+    <div class="label">📋 本地规则「语言质量分」（越高越干净，不是 AI 味）</div>
     <div class="num" id="scoreNum"></div>
     <div class="sub" id="scoreSub"></div>
     <div class="plag" id="scorePlag"></div>
+    <div class="ai-hint" id="scoreAiHint"></div>
   </div>
 
   <div class="card" id="resultCard" style="display:none;">
@@ -244,10 +248,21 @@
     // 全局回调：Java 联网完成后调用
     window.__paperAiCb=function(jsonStr){
       var res;
-      try{ res=JSON.parse(jsonStr); }catch(e){ renderAiError('返回数据解析失败'); return; }
+      try{ res=JSON.parse(jsonStr); }catch(e){ renderAiError('返回数据解析失败'); showAiPane(); return; }
       if(res.ok){ renderAiResult(res.content||''); }
       else{ renderAiError(res.error||'未知错误'); }
+      showAiPane();
     };
+  }
+
+  // 联网结果回来后自动切到 AI 标签页并滚动过去，避免用户看不到
+  function showAiPane(){
+    setTab('ai');
+    var hint=$('scoreAiHint');
+    if(hint) hint.innerHTML='✅ 联网 AI 深度检测已完成 —— 真正的「AI 味」结论在下方 <b>AI 深度分析</b> 标签页，请切换查看。';
+    var rc=$('resultCard');
+    if(rc) rc.scrollIntoView({behavior:'smooth',block:'start'});
+    toast('联网 AI 深度分析已完成，已切到「AI 深度分析」');
   }
 
   function applyPreset(key){
@@ -291,8 +306,9 @@
     else if(st.score>=40){color='#9a6b00';bg='#fff8e6';}
     else{color='#c0392b';bg='#fdeceb';}
     card.style.background=bg; card.style.color=color;
-    $('scoreNum').textContent='评分 '+st.score+' / 100';
-    $('scoreSub').textContent=st.grade+' · 字符 '+st.chars+' · 问题 '+st.total+' 处（每千字 '+st.per1000+'）· 高'+st.byLevel.high+'/中'+st.byLevel.medium+'/低'+st.byLevel.low;
+    $('scoreNum').textContent='语言质量分 '+st.score+' / 100';
+    $('scoreSub').textContent=st.grade+' · 字符 '+st.chars+' · 套话问题 '+st.total+' 处（每千字 '+st.per1000+'）· 高'+st.byLevel.high+'/中'+st.byLevel.medium+'/低'+st.byLevel.low;
+    $('scoreAiHint').textContent='';
     var pr=plag.rate;
     var pc=pr<10?'#1a7f37':(pr<25?'#9a6b00':'#c0392b');
     var pe=$('scorePlag');
