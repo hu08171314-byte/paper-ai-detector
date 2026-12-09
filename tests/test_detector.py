@@ -45,21 +45,51 @@ def main():
     findings, stats = analyze("第一行正常。\n随着社会发展，具有重要意义。")
     check(any(f.line == 2 for f in findings), "行号定位正确")
 
-    # 7. 查重率：干净原创文本应接近 0
+    # 7. 文内重复：干净原创文本应接近 0
     r = check_plagiarism("量子纠缠态在超导电路中的相干时间测得为 93 微秒，误差棒见图三。")
-    check(r.rate == 0.0, "原创短文本查重率为 0：{0}%".format(r.rate))
+    check(r.rate == 0.0, "原创短文本重复度为 0：{0}%".format(r.rate))
 
-    # 8. 查重率：自我重复应被检出
-    dup = "本研究采用问卷调查方法收集数据并进行分析。" * 3
+    # 8. 自我重复：只统计冗余副本（首次出现不计入）
+    unit = "本研究采用问卷调查方法收集数据并进行分析。"
+    dup = unit * 3
     r = check_plagiarism(dup)
-    check(r.rate > 0 and any(s.source in ("自我重复", "混合重复") for s in r.segments),
-          "自我重复被检出：查重率 {0}%，片段 {1}".format(r.rate, len(r.segments)))
+    seg = r.segments[0] if r.segments else None
+    check(seg is not None and seg.source == "自我重复",
+          "自我重复被检出：片段来源 {0}".format(seg.source if seg else "无"))
+    # 3 次 × 20 字 = 60 字，其中 2 份冗余 = 40 字
+    check(r.self_chars == 40,
+          "自我重复只算冗余副本：{0} 字（期望 40）".format(r.self_chars))
+    check(r.self_rate == round(40 / 60 * 100, 1),
+          "自我重复率 {0}%（期望 66.7%）".format(r.self_rate))
 
-    # 9. 查重率：公共语料重合应被检出
+    # 9. 常见学术表述重合
     r = check_plagiarism("综上所述，本研究得出以下主要结论，希望对后续研究提供一定的参考和借鉴。")
-    check(any(s.source in ("公共语料", "混合重复") for s in r.segments),
-          "公共语料重合被检出：查重率 {0}%".format(r.rate))
-    check(0 <= r.rate <= 100, "查重率在 0-100 之间：{0}".format(r.rate))
+    check(any(s.source == "常见表述" for s in r.segments),
+          "常见表述重合被检出：重复度 {0}%".format(r.rate))
+    check(r.common_chars > 0 and r.self_chars == 0,
+          "常见表述归类正确：常见 {0} 字 / 自我 {1} 字".format(r.common_chars, r.self_chars))
+    check(0 <= r.rate <= 100, "重复度在 0-100 之间：{0}".format(r.rate))
+
+    # 10. 两类互斥，合计 = 自我 + 常见
+    text = open(os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "examples", "demo_paper.txt"), encoding="utf-8").read()
+    findings, stats = analyze(text)
+    r = check_plagiarism(text, findings=findings)
+    check(r.dup_chars == r.self_chars + r.common_chars,
+          "两类互斥：合计 {0} = 自我 {1} + 常见 {2}".format(
+              r.dup_chars, r.self_chars, r.common_chars))
+    check(abs(r.rate - (r.self_rate + r.common_rate)) < 0.2,
+          "重复度 {0}% ≈ 自我 {1}% + 常见 {2}%".format(
+              r.rate, r.self_rate, r.common_rate))
+
+    # 11. AI 味交叉标注
+    check(any(s.ai_hit for s in r.segments),
+          "重复片段与 AI 味规则交叉标注生效")
+
+    # 12. 不涉及他人论文比对：口径说明必须写明
+    check("不与" in r.note and "自我重复" in r.note,
+          "口径说明写明仅检测自我重复与常见表述")
 
     print("\n全部测试通过。")
 

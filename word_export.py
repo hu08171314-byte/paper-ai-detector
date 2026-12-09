@@ -52,8 +52,9 @@ def _stat_line(stats):
         )
     )
     if "plag_rate" in stats:
-        line += "    查重率（离线估算）：{0}%（{1}）".format(
-            stats["plag_rate"], stats.get("plag_level", "")
+        line += "    文内重复度：{0}%（{1}）· 自我重复 {2}% · 常见表述 {3}%".format(
+            stats["plag_rate"], stats.get("plag_level", ""),
+            stats.get("plag_self_rate", 0), stats.get("plag_common_rate", 0),
         )
     return line
 

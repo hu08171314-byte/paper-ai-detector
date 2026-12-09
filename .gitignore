@@ -9,6 +9,11 @@ env/
 report.md
 report.html
 
+# API 密钥与本地配置：绝不提交
+ai_config.json
+.env
+*.key
+
 # PyInstaller 构建中间产物（保留根目录的 exe）
 build/
 dist/

@@ -15,9 +15,10 @@ from plagiarism import check_plagiarism
 from reporter import markdown_report, html_report
 from word_export import export_annotated, export_revised
 from fixes import build_all_plans, apply_replacements
+import ai_api
 
 APP_TITLE = "论文 AI 味检测器"
-VERSION = "1.4 桌面版 · AI味检测 + 离线查重"
+VERSION = "2.0 桌面版 · 本地规则 + 联网大模型深度检测"
 
 # 配色
 BG = "#f5f6f8"
@@ -58,9 +59,12 @@ class App:
         self.findings = []
         self.stats = None
         self.plag = None
+        self.ai_result = None  # 联网 AI 深度检测结果 AIDeepResult
         self.source_text = ""
         self.source_name = "输入文本"
         self.fixed_content = ""  # 自动修改后的纯文本，供复制/保存
+        self.api_cfg = ai_api.load_config()
+        self.ai_enabled = tk.BooleanVar(value=False)
 
         self._build_ui()
 
@@ -97,6 +101,21 @@ class App:
         self.btn_demo.pack(side="left", padx=(0, 8))
         self.btn_clear = tk.Button(toolbar, text="🗑 清空", command=self.clear, **btn_style)
         self.btn_clear.pack(side="left", padx=(0, 8))
+        self.btn_api = tk.Button(
+            toolbar, text="🌐 API 设置", command=self.open_api_settings, **btn_style
+        )
+        self.btn_api.pack(side="left", padx=(0, 8))
+        self.chk_ai = tk.Checkbutton(
+            toolbar,
+            text="联网 AI 深度检测",
+            variable=self.ai_enabled,
+            font=("Microsoft YaHei UI", 10),
+            bg=BG,
+            fg=PRIMARY,
+            activebackground=BG,
+            selectcolor="white",
+        )
+        self.chk_ai.pack(side="left", padx=(0, 8))
         self.btn_annotated = tk.Button(
             toolbar,
             text="📌 批注审阅稿",
@@ -258,7 +277,67 @@ class App:
         self.tree.pack(side="left", fill="both", expand=True, padx=(8, 0), pady=8)
         vsb.pack(side="right", fill="y", pady=8)
 
-        # Tab 3：自动修改稿
+        # Tab 3：AI 深度分析（联网大模型）
+        tab_ai = tk.Frame(self.notebook, bg=CARD)
+        self.notebook.add(tab_ai, text="AI 深度分析")
+        ai_tip = tk.Frame(tab_ai, bg="#eef3ff", highlightbackground="#dbe4ff", highlightthickness=1)
+        ai_tip.pack(fill="x", padx=12, pady=(10, 6))
+        tk.Label(
+            ai_tip,
+            text="🌐 需先在「API 设置」填 Key 并勾选「联网 AI 深度检测」。大模型从语义与结构层面判断，非关键词匹配。",
+            font=("Microsoft YaHei UI", 9),
+            fg=PRIMARY,
+            bg="#eef3ff",
+            anchor="w",
+            wraplength=520,
+        ).pack(side="left", padx=10, pady=7)
+        self.ai_summary_var = tk.StringVar(value="尚未进行联网深度检测。")
+        tk.Label(
+            tab_ai,
+            textvariable=self.ai_summary_var,
+            font=("Microsoft YaHei UI", 11, "bold"),
+            fg=PRIMARY,
+            bg=CARD,
+            anchor="w",
+            justify="left",
+            wraplength=520,
+        ).pack(fill="x", padx=14, pady=(2, 6))
+        # AI 问题清单表格
+        cols_ai = ("no", "line", "level", "quote", "reason", "suggest")
+        self.ai_tree = ttk.Treeview(tab_ai, columns=cols_ai, show="headings", height=8)
+        headers_ai = {
+            "no": ("#", 36),
+            "line": ("行", 42),
+            "level": ("等级", 46),
+            "quote": ("原文片段", 180),
+            "reason": ("为什么像 AI", 220),
+            "suggest": ("修改建议", 260),
+        }
+        for c in cols_ai:
+            self.ai_tree.heading(c, text=headers_ai[c][0])
+            self.ai_tree.column(c, width=headers_ai[c][1], anchor="w")
+        vsb_ai = ttk.Scrollbar(tab_ai, orient="vertical", command=self.ai_tree.yview)
+        self.ai_tree.configure(yscrollcommand=vsb_ai.set)
+        self.ai_tree.pack(side="left", fill="both", expand=True, padx=(8, 0), pady=(0, 4))
+        vsb_ai.pack(side="right", fill="y", pady=(0, 4))
+        # 整体改写建议
+        tk.Label(
+            tab_ai,
+            text="整体改写建议",
+            font=("Microsoft YaHei UI", 10, "bold"),
+            fg=TEXT,
+            bg=CARD,
+            anchor="w",
+        ).pack(fill="x", padx=14, pady=(2, 2))
+        self.ai_tips_text = tk.Text(
+            tab_ai, font=("Microsoft YaHei UI", 10), wrap="word", relief="flat",
+            bg="#fbfbfc", fg=TEXT, padx=10, pady=6, height=5,
+        )
+        self.ai_tips_text.pack(fill="x", padx=12, pady=(0, 10))
+        self.ai_tips_text.insert("1.0", "勾选「联网 AI 深度检测」并填写 API Key 后，整体改写建议会显示在这里。")
+        self.ai_tips_text.config(state="disabled")
+
+        # Tab 4：自动修改稿
         tab_fixed = tk.Frame(self.notebook, bg=CARD)
         self.notebook.add(tab_fixed, text="自动修改稿")
         fix_tip = tk.Frame(tab_fixed, bg="#eaf7ee", highlightbackground="#cdebd4", highlightthickness=1)
@@ -306,14 +385,15 @@ class App:
             "changed", background="#d9f0d9", foreground="#1a7f37"
         )
 
-        # Tab 4：查重详情
+        # Tab 5：重复详情
         tab_plag = tk.Frame(self.notebook, bg=CARD)
-        self.notebook.add(tab_plag, text="查重详情")
+        self.notebook.add(tab_plag, text="重复详情")
         plag_tip = tk.Frame(tab_plag, bg="#fff8e6", highlightbackground="#f0e0b0", highlightthickness=1)
         plag_tip.pack(fill="x", padx=12, pady=(10, 6))
         tk.Label(
             plag_tip,
-            text="⚠ 离线估算：文中自我重复 + 内置常见学术表述重合，不等同知网/Turnitin 正式查重",
+            text="⚠ 口径：只检测「本文内自我重复」与「与内置常见学术表述库的重合」，"
+                 "不与他人论文或任何数据库比对，不是知网 / Turnitin 那类全网查重。",
             font=("Microsoft YaHei UI", 9),
             fg=MED_FG,
             bg="#fff8e6",
@@ -330,14 +410,15 @@ class App:
             anchor="w",
             justify="left",
         ).pack(fill="x", padx=14, pady=(2, 6))
-        cols_p = ("no", "line", "src", "hit", "ref")
+        cols_p = ("no", "line", "src", "hit", "ref", "ai")
         self.plag_tree = ttk.Treeview(tab_plag, columns=cols_p, show="headings", height=8)
         headers_p = {
             "no": ("#", 36),
             "line": ("行", 42),
-            "src": ("来源", 80),
-            "hit": ("重复文字", 230),
-            "ref": ("命中参考", 320),
+            "src": ("来源", 90),
+            "hit": ("重复文字", 210),
+            "ref": ("说明", 160),
+            "ai": ("AI味", 44),
         }
         for c in cols_p:
             self.plag_tree.heading(c, text=headers_p[c][0])
@@ -401,6 +482,14 @@ class App:
         self.plag_summary_var.set("")
         for item in self.plag_tree.get_children():
             self.plag_tree.delete(item)
+        self.ai_result = None
+        self.ai_summary_var.set("尚未进行联网深度检测。")
+        for item in self.ai_tree.get_children():
+            self.ai_tree.delete(item)
+        self.ai_tips_text.config(state="normal")
+        self.ai_tips_text.delete("1.0", "end")
+        self.ai_tips_text.insert("1.0", "勾选「联网 AI 深度检测」并填写 API Key 后，整体改写建议会显示在这里。")
+        self.ai_tips_text.config(state="disabled")
         self.fixed_content = ""
         self.fixed_text.config(state="normal")
         self.fixed_text.delete("1.0", "end")
@@ -436,21 +525,76 @@ class App:
     def _do_detect(self, text):
         try:
             findings, stats = analyze(text)
-            plag = check_plagiarism(text)
+            plag = check_plagiarism(text, findings=findings)
         except Exception as e:
             self.root.after(0, lambda: messagebox.showerror("检测出错", str(e)))
             self.root.after(0, self._reset_btn)
             return
-        self.root.after(0, lambda: self._show_result(text, findings, stats, plag))
+
+        # 先展示本地结果，不等网络
+        self.root.after(0, lambda: self._show_result(text, findings, stats, plag, ai_result=None))
+
+        if not self.ai_enabled.get():
+            return
+
+        # 联网 AI 深度检测（在线程里，不卡界面）
+        def progress(msg):
+            self.root.after(0, lambda m=msg: self.status_var.set("🌐 " + m))
+
+        ai_result = ai_api.detect_with_api(text, cfg=self.api_cfg, progress=progress)
+        self.root.after(0, lambda r=ai_result: self._update_ai_result(r))
 
     def _reset_btn(self):
         self.btn_run.config(state="normal", text="🔍 开始检测")
 
-    def _show_result(self, text, findings, stats, plag):
+    def _update_ai_result(self, ai_result):
+        """联网检测返回后，刷新 AI 深度分析标签页并更新状态栏。"""
+        self.ai_result = ai_result
+        for item in self.ai_tree.get_children():
+            self.ai_tree.delete(item)
+        if not ai_result.ok:
+            self.ai_summary_var.set("联网检测失败：" + ai_result.error)
+            self.status_var.set("联网检测失败：" + ai_result.error[:80])
+            return
+        self.ai_summary_var.set(
+            "AI 味强度 {0}/100 — {1}　|　模型 {2}\n{3}".format(
+                ai_result.score, ai_result.verdict, ai_result.model, ai_result.summary
+            )
+        )
+        for i, iss in enumerate(ai_result.issues, 1):
+            self.ai_tree.insert(
+                "", "end",
+                values=(
+                    i,
+                    iss.line or "-",
+                    iss.severity,
+                    iss.quote.replace("\n", " "),
+                    iss.reason,
+                    iss.suggestion,
+                ),
+            )
+        self.ai_tips_text.config(state="normal")
+        self.ai_tips_text.delete("1.0", "end")
+        if ai_result.rewrite_tips:
+            self.ai_tips_text.insert(
+                "1.0", "\n".join("{0}. {1}".format(i, t) for i, t in enumerate(ai_result.rewrite_tips, 1))
+            )
+        else:
+            self.ai_tips_text.insert("1.0", "（模型未给出整体改写建议）")
+        self.ai_tips_text.config(state="disabled")
+        self.status_var.set(
+            "联网检测完成：AI 味强度 {0}/100 — {1}（{2}），定位 {3} 处语义问题".format(
+                ai_result.score, ai_result.verdict, ai_result.model, len(ai_result.issues)
+            )
+        )
+
+    def _show_result(self, text, findings, stats, plag, ai_result=None):
         self.source_text = text
         self.findings = findings
         self.stats = stats
         self.plag = plag
+        if ai_result is None:
+            self.ai_result = None
 
         # 评分卡片
         score = stats["score"]
@@ -477,26 +621,36 @@ class App:
         for w in self.score_card.winfo_children():
             w.config(bg=bg, fg=color)
 
-        # 查重率
+        # 文内重复度
         pr = plag.rate
         pcolor = "#1a7f37" if pr < 10 else ("#9a6b00" if pr < 25 else "#c0392b")
-        self.plag_var.set("查重率（离线估算）：{0}%  —  {1}".format(pr, plag.level))
-        self.plag_label.config(fg=pcolor)  # 评分卡片统一染色后恢复查重标签色
+        self.plag_var.set(
+            "文内重复度：{0}%  —  {1}   （自我重复 {2}% · 常见表述 {3}%）".format(
+                pr, plag.level, plag.self_rate, plag.common_rate
+            )
+        )
+        self.plag_label.config(fg=pcolor)  # 评分卡片统一染色后恢复该标签色
         self.plag_summary_var.set(
-            "重复字数 {0}/{1}   ·   公共语料重合 {2} 字   ·   自我重复 {3} 字".format(
-                plag.dup_chars, plag.total_chars,
-                plag.by_source.get("公共语料", 0), plag.by_source.get("自我重复", 0),
+            "自我重复 {0} 字（可精简的冗余篇幅）   ·   常见学术表述重合 {1} 字（通用套话占比）   ·   统计字数 {2}".format(
+                plag.self_chars, plag.common_chars, plag.total_chars,
             )
         )
         for item in self.plag_tree.get_children():
             self.plag_tree.delete(item)
         for i, seg in enumerate(plag.segments, 1):
+            if seg.source == "自我重复":
+                ref = "第 {0} 行重复 {1} 次".format(seg.ref_line, seg.count)
+            elif seg.source == "常见表述":
+                ref = "命中通用句式 {0} 处".format(seg.count)
+            else:
+                ref = "自我重复 + 常见表述"
             self.plag_tree.insert(
                 "", "end",
                 values=(
                     i, seg.line, seg.source,
                     seg.text.replace("\n", " "),
-                    seg.matched.replace("\n", " "),
+                    ref,
+                    "是" if seg.ai_hit else "",
                 ),
             )
 
@@ -556,11 +710,138 @@ class App:
         self.btn_annotated.config(state="normal")
         self.btn_revised.config(state="normal")
         self.btn_run.config(state="normal", text="🔍 开始检测")
+        ai_note = ""
+        if self.ai_enabled.get():
+            ai_note = "  ·  联网 AI 检测中…（见「AI 深度分析」标签）"
         self.status_var.set(
-            "检测完成：问题 {0} 处 / 评分 {1}  ·  查重率 {2}%  ·  自动修改 {3} 处".format(
-                stats["total"], score, plag.rate, len(changes)
+            "本地检测完成：问题 {0} 处 / 评分 {1}  ·  文内重复 {2}%（自我 {3}% · 套话 {4}%）  ·  自动修改 {5} 处{6}".format(
+                stats["total"], score, plag.rate, plag.self_rate, plag.common_rate, len(changes), ai_note
             )
         )
+
+    def open_api_settings(self):
+        """打开 API 设置对话框：选服务商、填 Key、测试连接、保存。"""
+        win = tk.Toplevel(self.root)
+        win.title("API 设置（联网 AI 深度检测）")
+        win.geometry("640x760")
+        win.resizable(True, True)
+        win.minsize(560, 560)
+        win.configure(bg=BG)
+        win.transient(self.root)
+        win.grab_set()
+
+        cfg = dict(self.api_cfg)
+        tk.Label(
+            win, text="🌐 联网 AI 深度检测设置",
+            font=("Microsoft YaHei UI", 14, "bold"), fg=PRIMARY, bg=BG, anchor="w",
+        ).pack(fill="x", padx=18, pady=(16, 4))
+        tk.Label(
+            win,
+            text="密钥只保存在本地 ai_config.json（已加入 .gitignore），不会上传，代码里没有任何硬编码 Key。",
+            font=("Microsoft YaHei UI", 9), fg=MUTED, bg=BG, anchor="w", wraplength=560,
+        ).pack(fill="x", padx=18, pady=(0, 12))
+
+        form = tk.Frame(win, bg=CARD, highlightbackground="#e5e7eb", highlightthickness=1)
+        form.pack(fill="x", padx=18, pady=(0, 4))
+
+        # 服务商下拉
+        tk.Label(form, text="服务商预设", font=("Microsoft YaHei UI", 10, "bold"), fg=TEXT, bg=CARD).pack(anchor="w", padx=14, pady=(14, 2))
+        provider_names = {k: v["name"] for k, v in ai_api.PRESETS.items()}
+        name_to_key = {v: k for k, v in provider_names.items()}
+        prov_var = tk.StringVar(value=provider_names.get(cfg.get("provider", "custom"), "自定义（OpenAI 兼容）"))
+        prov_combo = ttk.Combobox(
+            form, textvariable=prov_var, values=list(provider_names.values()),
+            state="readonly", font=("Microsoft YaHei UI", 10),
+        )
+        prov_combo.pack(fill="x", padx=14, pady=(0, 4))
+        note_var = tk.StringVar(value=ai_api.PRESETS.get(cfg.get("provider", "custom"), {}).get("note", ""))
+        tk.Label(form, textvariable=note_var, font=("Microsoft YaHei UI", 9), fg=MUTED, bg=CARD, anchor="w", wraplength=540, justify="left").pack(fill="x", padx=14, pady=(0, 10))
+
+        def on_provider_change(event=None):
+            key = name_to_key.get(prov_var.get(), "custom")
+            p = ai_api.PRESETS.get(key, {})
+            note_var.set(p.get("note", ""))
+            cfg["base_url"] = p.get("base_url", "")
+            cfg["model"] = p.get("model", "")
+            base_var.set(cfg["base_url"])
+            model_var.set(cfg["model"])
+
+        prov_combo.bind("<<ComboboxSelected>>", on_provider_change)
+
+        # Base URL
+        tk.Label(form, text="Base URL（接口根地址）", font=("Microsoft YaHei UI", 10, "bold"), fg=TEXT, bg=CARD).pack(anchor="w", padx=14, pady=(4, 2))
+        base_var = tk.StringVar(value=cfg.get("base_url", ""))
+        tk.Entry(form, textvariable=base_var, font=("Consolas", 10), relief="solid", bd=1).pack(fill="x", padx=14, pady=(0, 8))
+
+        # API Key
+        tk.Label(form, text="API Key", font=("Microsoft YaHei UI", 10, "bold"), fg=TEXT, bg=CARD).pack(anchor="w", padx=14, pady=(4, 2))
+        key_var = tk.StringVar(value=cfg.get("api_key", ""))
+        key_entry = tk.Entry(form, textvariable=key_var, font=("Consolas", 10), relief="solid", bd=1, show="•")
+        key_entry.pack(fill="x", padx=14, pady=(0, 4))
+        show_var = tk.BooleanVar(value=False)
+
+        def toggle_key():
+            key_entry.config(show="" if show_var.get() else "•")
+
+        tk.Checkbutton(form, text="显示密钥", variable=show_var, command=toggle_key,
+                       font=("Microsoft YaHei UI", 9), fg=MUTED, bg=CARD,
+                       activebackground=CARD, selectcolor="white").pack(anchor="w", padx=14)
+
+        # 模型名
+        tk.Label(form, text="模型名", font=("Microsoft YaHei UI", 10, "bold"), fg=TEXT, bg=CARD).pack(anchor="w", padx=14, pady=(8, 2))
+        model_var = tk.StringVar(value=cfg.get("model", ""))
+        tk.Entry(form, textvariable=model_var, font=("Consolas", 10), relief="solid", bd=1).pack(fill="x", padx=14, pady=(0, 8))
+
+        hint_var = tk.StringVar(value="")
+        tk.Label(form, textvariable=hint_var, font=("Microsoft YaHei UI", 9), fg=MED_FG, bg=CARD, anchor="w", wraplength=540, justify="left").pack(fill="x", padx=14, pady=(4, 8))
+
+        def collect_cfg():
+            key = name_to_key.get(prov_var.get(), "custom")
+            c = dict(cfg)
+            c["provider"] = key
+            c["base_url"] = base_var.get().strip()
+            c["api_key"] = key_var.get().strip()
+            c["model"] = model_var.get().strip()
+            return c
+
+        def do_save():
+            c = collect_cfg()
+            if not c["base_url"] or not c["model"]:
+                hint_var.set("请填写 Base URL 和模型名。")
+                return
+            try:
+                path = ai_api.save_config(c)
+                self.api_cfg = ai_api.load_config()
+                hint_var.set("✓ 已保存：{0}".format(path))
+            except Exception as e:
+                hint_var.set("保存失败：" + str(e))
+
+        def do_test():
+            c = collect_cfg()
+            hint_var.set("正在测试连接…")
+            win.update_idletasks()
+
+            def worker():
+                ok, msg = ai_api.test_connection(c)
+                self.root.after(0, lambda: hint_var.set(("✓ " if ok else "✗ ") + msg))
+
+            threading.Thread(target=worker, daemon=True).start()
+
+        dlg_btn_style = dict(font=("Microsoft YaHei UI", 10), relief="flat", padx=12, pady=6)
+        btn_frame = tk.Frame(win, bg=BG)
+        btn_frame.pack(fill="x", padx=18, pady=12)
+        tk.Button(btn_frame, text="🔌 测试连接", command=do_test, **dlg_btn_style).pack(side="left", padx=(0, 8))
+        tk.Button(btn_frame, text="💾 保存设置", command=do_save, bg=PRIMARY, fg="white",
+                  activebackground=PRIMARY_DARK, activeforeground="white",
+                  font=("Microsoft YaHei UI", 10), relief="flat", padx=14, pady=6).pack(side="right")
+        tk.Button(btn_frame, text="关闭", command=win.destroy, **dlg_btn_style).pack(side="right", padx=(0, 8))
+
+        # 提示：勾选后才会调用
+        tk.Label(
+            win,
+            text="填写并保存后，回到主界面勾选「联网 AI 深度检测」，再点「开始检测」。",
+            font=("Microsoft YaHei UI", 9), fg=MUTED, bg=BG, anchor="w", wraplength=560,
+        ).pack(fill="x", padx=18, pady=(0, 14))
 
     def export_report(self):
         if not self.stats:
@@ -575,9 +856,9 @@ class App:
             return
         try:
             if path.lower().endswith(".html"):
-                content = html_report(self.source_text, self.findings, self.stats, self.source_name, self.plag)
+                content = html_report(self.source_text, self.findings, self.stats, self.source_name, self.plag, self.ai_result)
             else:
-                content = markdown_report(self.source_text, self.findings, self.stats, self.source_name, self.plag)
+                content = markdown_report(self.source_text, self.findings, self.stats, self.source_name, self.plag, self.ai_result)
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(content)
             self.status_var.set("报告已保存：{0}".format(path))
@@ -601,6 +882,8 @@ class App:
             if self.plag:
                 stats["plag_rate"] = self.plag.rate
                 stats["plag_level"] = self.plag.level
+                stats["plag_self_rate"] = self.plag.self_rate
+                stats["plag_common_rate"] = self.plag.common_rate
             export_annotated(
                 self.source_text, self.findings, stats, path, self.source_name
             )
@@ -629,6 +912,8 @@ class App:
             if self.plag:
                 stats["plag_rate"] = self.plag.rate
                 stats["plag_level"] = self.plag.level
+                stats["plag_self_rate"] = self.plag.self_rate
+                stats["plag_common_rate"] = self.plag.common_rate
             out, revised, changes = export_revised(
                 self.source_text, self.findings, stats, path, self.source_name
             )

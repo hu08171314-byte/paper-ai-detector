@@ -17,6 +17,7 @@ import sys
 from analyzer import analyze
 from plagiarism import check_plagiarism
 from reporter import print_console, markdown_report, html_report
+import ai_api
 
 DEMO_TEXT = """随着人工智能技术的不断发展，其在教育领域的应用日益广泛。众所周知，个性化学习具有重要意义。本文旨在探讨智能导学系统对学习效果的影响。
 
@@ -61,7 +62,30 @@ def main(argv=None):
     parser.add_argument("--no-text", action="store_true", help="控制台不打印高亮全文")
     parser.add_argument("--no-color", action="store_true", help="关闭终端颜色")
     parser.add_argument("--demo", action="store_true", help="运行内置示例文本")
+    parser.add_argument("--ai", action="store_true",
+                        help="联网调用大模型做语义级深度检测（需先配置 API，见 README）")
+    parser.add_argument("--ai-config", action="store_true",
+                        help="查看当前 API 配置（不打印完整密钥）")
+    parser.add_argument("--test-api", action="store_true",
+                        help="测试 API 连接是否可用")
     args = parser.parse_args(argv)
+
+    cfg = ai_api.load_config()
+
+    if args.ai_config:
+        key = cfg.get("api_key", "")
+        masked = (key[:4] + "…" + key[-4:]) if len(key) > 8 else ("已设置" if key else "未设置")
+        print("API 配置文件：{0}".format(ai_api.config_path()))
+        print("  服务商：{0}".format(cfg.get("provider", "-")))
+        print("  Base URL：{0}".format(cfg.get("base_url", "-")))
+        print("  模型：{0}".format(cfg.get("model", "-")))
+        print("  API Key：{0}".format(masked))
+        return 0
+
+    if args.test_api:
+        ok, msg = ai_api.test_connection(cfg)
+        print(("连接成功：" if ok else "连接失败：") + msg)
+        return 0 if ok else 1
 
     if args.demo:
         text, source = DEMO_TEXT, "内置示例"
@@ -74,11 +98,19 @@ def main(argv=None):
         return 1
 
     findings, stats = analyze(text)
-    plag = check_plagiarism(text)
+    plag = check_plagiarism(text, findings=findings)
     print_console(
         text, findings, stats,
         show_text=not args.no_text, color=not args.no_color, plag=plag,
     )
+
+    ai_result = None
+    if args.ai:
+        print("\n" + "=" * 64)
+        print("正在联网调用大模型做深度检测…")
+        ai_result = ai_api.detect_with_api(text, cfg=cfg)
+        for line in ai_api.summary_lines(ai_result):
+            print(line)
 
     if args.output:
         out = os.path.abspath(args.output)
@@ -86,12 +118,12 @@ def main(argv=None):
         if parent and not os.path.isdir(parent):
             os.makedirs(parent, exist_ok=True)
         with open(out, "w", encoding="utf-8") as fh:
-            fh.write(markdown_report(text, findings, stats, source, plag))
+            fh.write(markdown_report(text, findings, stats, source, plag, ai_result))
         print("\nMarkdown 报告已保存：{0}".format(out))
         if args.html:
             html_path = os.path.splitext(out)[0] + ".html"
             with open(html_path, "w", encoding="utf-8") as fh:
-                fh.write(html_report(text, findings, stats, source, plag))
+                fh.write(html_report(text, findings, stats, source, plag, ai_result))
             print("HTML 报告已保存：{0}".format(html_path))
 
     # 退出码：仅当作质量门禁时可用，此处始终返回 0
