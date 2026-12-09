@@ -18,7 +18,7 @@ from word_export import export_annotated, export_revised
 from fixes import build_all_plans, apply_replacements
 
 APP_TITLE = "论文 AI 味检测器"
-VERSION = "1.4 桌面版 · AI味检测 + 离线查重"
+VERSION = "2.0 桌面版 · 密度评分 + 结构指标 + 查重"
 
 # 配色
 BG = "#f5f6f8"
